@@ -11,6 +11,7 @@ class Koopo_Geodir_Bunny_Video {
     const FIELD_KEY = 'koopo_bunny_videos';
     const META_KEY  = '_koopo_geodir_bunny_videos';
     const NONCE     = 'koopo_geodir_bunny_video';
+    const SESSION_META = '_koopo_geodir_upload_session';
 
     private static $instance = null;
     private static $rendered = false;
@@ -27,7 +28,10 @@ class Koopo_Geodir_Bunny_Video {
         add_action( 'init', array( $this, 'register_assets' ) );
         add_action( 'wp_enqueue_scripts', array( $this, 'maybe_enqueue_detail_assets' ) );
         add_action( 'rest_api_init', array( $this, 'register_rest_routes' ) );
+        require_once __DIR__ . '/class-koopo-geodir-video-rest.php';
+        add_action( 'rest_api_init', array( 'Koopo_Geodir_Video_REST', 'register' ) );
 
+        add_filter( 'geodir_filter_geodir_post_custom_fields', array( $this, 'listing_field_copy' ), 30, 3 );
         add_filter( 'geodir_custom_fields_predefined', array( $this, 'register_predefined_field' ), 20, 2 );
         add_filter( 'geodir_custom_field_input_html_' . self::FIELD_KEY, array( $this, 'render_form_field' ), 20, 2 );
         add_action( 'geodir_after_custom_form_field_video', array( $this, 'render_fallback_after_video_field' ), 20, 3 );
@@ -35,6 +39,41 @@ class Koopo_Geodir_Bunny_Video {
 
         add_filter( 'geodir_single_post_tab_content', array( $this, 'append_to_video_tab' ), 20, 3 );
         add_filter( 'geodir_single_post_tabs_array', array( $this, 'ensure_video_tab' ), 20, 2 );
+    }
+
+    private static function sharing_enabled() {
+        return class_exists( 'Koopo_Video_Geodir' ) && Koopo_Video_Geodir::enabled();
+    }
+
+    public static function upload_help() {
+        if ( self::sharing_enabled() ) {
+            return __( "Upload videos to showcase your place or event. Once your listing is published and your videos are ready, they’ll appear in the Koopo feed and video search, helping more people discover you.", 'koopo' );
+        }
+        return __( 'Upload videos to showcase your place or event and help more people discover you.', 'koopo' );
+    }
+
+    public static function video_link_help() {
+        $help = __( "Paste the full video URL from your browser’s address bar, for example: https://www.youtube.com/watch?v=M7lc1UVf-VE\nEnter one URL per line for multiple videos. Linked videos appear only on your listing.", 'koopo' );
+        if ( self::sharing_enabled() ) {
+            $help .= ' ' . __( 'Upload videos directly below to share them in the Koopo feed.', 'koopo' );
+        }
+        return $help;
+    }
+
+    /** Apply after the GeoDirectory field cache so persisted legacy copy cannot leak into forms. */
+    public function listing_field_copy( $fields, $package_id, $post_type ) {
+        if ( ! in_array( $post_type, $this->supported_post_types(), true ) ) { return $fields; }
+        foreach ( $fields as &$field ) {
+            $name = $field['name'] ?? $field['htmlvar_name'] ?? '';
+            if ( 'video' === $name ) {
+                $field['frontend_title'] = __( 'Video Links', 'koopo' );
+                $field['desc'] = $field['frontend_desc'] = self::video_link_help();
+            } elseif ( self::FIELD_KEY === $name ) {
+                $field['desc'] = $field['frontend_desc'] = self::upload_help();
+            }
+        }
+        unset( $field );
+        return $fields;
     }
 
     public function register_assets() {
@@ -91,7 +130,7 @@ class Koopo_Geodir_Bunny_Video {
                 'data_type'          => 'TEXT',
                 'admin_title'        => __( 'Uploaded Videos', 'koopo' ),
                 'frontend_title'     => __( 'Uploaded Videos', 'koopo' ),
-                'frontend_desc'      => __( 'Upload videos for this listing.', 'koopo' ),
+                'frontend_desc'      => self::upload_help(),
                 'htmlvar_name'       => self::FIELD_KEY,
                 'is_active'          => true,
                 'for_admin_use'      => false,
@@ -120,8 +159,9 @@ class Koopo_Geodir_Bunny_Video {
 
         echo $this->render_form_field( '', array(
             'frontend_title' => __( 'Uploaded Videos', 'koopo' ),
-            'desc'           => __( 'Upload videos to Bunny Stream for this listing.', 'koopo' ),
+            'desc'           => self::upload_help(),
             'name'           => self::FIELD_KEY,
+            'post_type'      => $listing_type,
         ) );
     }
 
@@ -141,10 +181,11 @@ class Koopo_Geodir_Bunny_Video {
             'root'          => esc_url_raw( rest_url( 'koopo/v1/geodir/bunny-videos' ) ),
             'nonce'         => wp_create_nonce( 'wp_rest' ),
             'postId'        => $post_id,
+            'postType'      => $post_id ? get_post_type( $post_id ) : ( ! empty( $field['post_type'] ) ? $field['post_type'] : sanitize_key( $_REQUEST['listing_type'] ?? $_REQUEST['post_type'] ?? ( $GLOBALS['gd_post']->post_type ?? 'gd_place' ) ) ),
             'maxUploadMb'   => $this->max_upload_mb(),
             'acceptedMimes' => $this->allowed_video_mimes(),
             'text'          => array(
-                'choose'     => __( 'Choose Video', 'koopo' ),
+                'choose'     => __( 'Upload Video', 'koopo' ),
                 'uploading'  => __( 'Uploading...', 'koopo' ),
                 'processing' => __( 'Processing', 'koopo' ),
                 'ready'      => __( 'Ready', 'koopo' ),
@@ -154,7 +195,7 @@ class Koopo_Geodir_Bunny_Video {
         );
 
         $title = ! empty( $field['frontend_title'] ) ? (string) $field['frontend_title'] : __( 'Uploaded Videos', 'koopo' );
-        $desc  = ! empty( $field['desc'] ) ? (string) $field['desc'] : ( ! empty( $field['frontend_desc'] ) ? (string) $field['frontend_desc'] : '' );
+        $desc = self::upload_help();
 
         ob_start();
         ?>
@@ -162,12 +203,14 @@ class Koopo_Geodir_Bunny_Video {
             <label><?php echo esc_html( $title ); ?></label>
             <div class="koopo-gd-bunny-field__control">
                 <input type="file" accept="<?php echo esc_attr( implode( ',', $this->allowed_video_mimes() ) ); ?>" data-koopo-gd-bunny-file hidden />
-                <button type="button" class="button koopo-gd-bunny-field__button" data-koopo-gd-bunny-pick><?php esc_html_e( 'Choose Video', 'koopo' ); ?></button>
+                <button type="button" class="button koopo-gd-bunny-field__button" data-koopo-gd-bunny-pick><?php esc_html_e( 'Upload Video', 'koopo' ); ?></button>
                 <span class="koopo-gd-bunny-field__status" data-koopo-gd-bunny-status></span>
             </div>
             <div class="koopo-gd-bunny-field__progress" data-koopo-gd-bunny-progress hidden>
                 <span data-koopo-gd-bunny-progress-bar></span>
             </div>
+            <label class="koopo-gd-bunny-field__rights"><input type="checkbox" data-koopo-gd-bunny-rights /> <?php esc_html_e( 'I confirm that I have the rights or necessary permission to submit this content.', 'koopo' ); ?></label>
+            <?php wp_nonce_field( self::NONCE, self::NONCE . '_nonce', false ); ?>
             <div class="koopo-gd-bunny-field__list" data-koopo-gd-bunny-list></div>
             <input type="hidden" name="<?php echo esc_attr( self::FIELD_KEY ); ?>_payload" value="<?php echo esc_attr( wp_json_encode( $videos ) ); ?>" data-koopo-gd-bunny-payload />
             <?php if ( '' !== trim( $desc ) ) : ?>
@@ -205,7 +248,11 @@ class Koopo_Geodir_Bunny_Video {
 
         $post_id = absint( (int) $request->get_param( 'post_id' ) );
         if ( ! $post_id ) {
-            return true;
+            $post_type = sanitize_key( (string) $request->get_param( 'post_type' ) );
+            if ( ! in_array( $post_type, $this->supported_post_types(), true ) ) {
+                return new WP_Error( 'invalid_listing_type', 'Choose a supported listing type.', array( 'status' => 400 ) );
+            }
+            return GeoDir_Post_Limit::user_can_add_post( array( 'post_type' => $post_type, 'post_author' => get_current_user_id() ), true );
         }
 
         if ( ! in_array( get_post_type( $post_id ), $this->supported_post_types(), true ) ) {
@@ -234,48 +281,168 @@ class Koopo_Geodir_Bunny_Video {
             return $validation;
         }
 
-        $response = $provider->init_upload( array(
-            'title' => $name ? $name : sprintf( 'GeoDirectory Video %s', gmdate( 'Y-m-d H:i:s' ) ),
-            'mime'  => $mime,
-            'size'  => $size,
+        $rate_limit = Koopo_Video_REST::enforce_rate_limit( 'upload_init', $request );
+        if ( is_wp_error( $rate_limit ) ) {
+            return $rate_limit;
+        }
+        if ( ! rest_sanitize_boolean( $request->get_param( 'rights_confirmation' ) ) ) {
+            return new WP_Error( 'rights_confirmation_required', 'Confirm that you have permission to upload this video.', array( 'status' => 400 ) );
+        }
+        $post_id = absint( $request->get_param( 'post_id' ) );
+        $post_type = $post_id ? get_post_type( $post_id ) : sanitize_key( $request->get_param( 'post_type' ) );
+        $video_id = wp_insert_post( array(
+            'post_type' => Koopo_Video::CPT, 'post_status' => 'draft',
+            'post_author' => get_current_user_id(), 'post_title' => $name ?: 'Uploaded video',
+        ), true );
+        if ( is_wp_error( $video_id ) ) {
+            return $video_id;
+        }
+        $token = wp_generate_password( 48, false, false );
+        update_post_meta( $video_id, self::SESSION_META, array(
+            'token_hash' => hash( 'sha256', $token ), 'owner' => get_current_user_id(),
+            'post_type' => $post_type, 'post_id' => $post_id, 'expires' => time() + DAY_IN_SECONDS,
+            'completed' => false,
         ) );
-
+        // Keep all ordinary publication entry points in draft during Phase 1.
+        foreach ( array(
+            Koopo_Video::META_PUBLICATION_MODE => 'draft', Koopo_Video::META_VISIBILITY => 'private',
+            Koopo_Video::META_SOURCE_TYPE => 'file', Koopo_Video::META_TYPE => 'long',
+            Koopo_Video::META_STATUS => 'uploading', Koopo_Video::META_PROVIDER => 'bunny',
+            Koopo_Video::META_UPLOAD_SIZE => $size, Koopo_Video::META_UPLOAD_MIME => $mime,
+            Koopo_Video::META_UPLOAD_STARTED_AT => time(),
+            '_koopo_video_upload_origin' => 'geodir_direct',
+            '_koopo_video_source_post_type' => $post_type,
+        ) as $key => $value ) {
+            update_post_meta( $video_id, $key, $value );
+        }
+        update_post_meta( $video_id, Koopo_Video::META_RIGHTS_CONFIRMATION, array(
+            'user_id' => get_current_user_id(), 'confirmed_at_gmt' => current_time( 'mysql', true ),
+            'policy_version' => Koopo_Video::RIGHTS_POLICY_VERSION,
+        ) );
+        $response = $provider->init_upload( array( 'title' => $name ?: 'Uploaded video', 'mime' => $mime, 'size' => $size ) );
         if ( is_wp_error( $response ) ) {
+            update_post_meta( $video_id, Koopo_Video::META_STATUS, 'failed' );
             return $response;
         }
-
+        update_post_meta( $video_id, Koopo_Video::META_PROVIDER_ID, $response['provider_video_id'] );
+        $response['binding_contract'] = 'listing-session-v1';
+        $response['video_id'] = $video_id;
+        $response['session_token'] = $token;
         return new WP_REST_Response( $response, 200 );
     }
 
+    private function session_for( $video_id, $token, $post_id ) {
+        $session = get_post_meta( $video_id, self::SESSION_META, true );
+        if ( ! is_array( $session ) || (int) $session['owner'] !== get_current_user_id()
+            || (int) $session['expires'] < time() || ! $token
+            || ! hash_equals( $session['token_hash'], hash( 'sha256', $token ) )
+            || ( (int) $session['post_id'] && (int) $session['post_id'] !== (int) $post_id )
+            || ( $post_id && get_post_type( $post_id ) !== $session['post_type'] ) ) {
+            return new WP_Error( 'invalid_upload_session', 'This upload session is invalid or expired.', array( 'status' => 403 ) );
+        }
+        return $session;
+    }
+
     public function rest_complete_upload( WP_REST_Request $request ) {
-        $provider_video_id = sanitize_text_field( (string) $request->get_param( 'provider_video_id' ) );
-        if ( '' === $provider_video_id ) {
-            return new WP_Error( 'koopo_gd_video_missing_id', __( 'Missing Bunny video ID.', 'koopo' ), array( 'status' => 400 ) );
+        $video_id = absint( $request->get_param( 'video_id' ) );
+        $post_id = absint( $request->get_param( 'post_id' ) );
+        $token = (string) $request->get_param( 'session_token' );
+        $session = $this->session_for( $video_id, $token, $post_id );
+        if ( is_wp_error( $session ) ) {
+            return $session;
         }
-
-        $item = $this->build_video_item( $provider_video_id, sanitize_text_field( (string) $request->get_param( 'title' ) ) );
-        $post_id = absint( (int) $request->get_param( 'post_id' ) );
-
-        if ( $post_id && $this->can_edit_listing( $post_id ) ) {
-            $videos   = $this->upsert_video_item( $this->get_listing_videos( $post_id ), $item );
-            update_post_meta( $post_id, self::META_KEY, $videos );
+        $provider = $this->bunny_provider();
+        if ( is_wp_error( $provider ) ) {
+            return $provider;
         }
-
+        $provider_video_id = get_post_meta( $video_id, Koopo_Video::META_PROVIDER_ID, true );
+        $result = $provider->complete_upload( array( 'video_id' => $video_id, 'provider_video_id' => $provider_video_id ) );
+        if ( is_wp_error( $result ) ) {
+            return $result;
+        }
+        update_post_meta( $video_id, Koopo_Video::META_STATUS, $result['status'] );
+        $item = $this->build_video_item( $provider_video_id, get_the_title( $video_id ) );
+        $item['video_id'] = $video_id;
+        update_post_meta( $video_id, '_koopo_geodir_completed_item', $item );
+        $session['completed'] = true;
+        update_post_meta( $video_id, self::SESSION_META, $session );
+        if ( $post_id ) {
+            $session['post_id'] = $post_id;
+            update_post_meta( $video_id, self::SESSION_META, $session );
+            update_post_meta( $video_id, '_koopo_video_source_post_id', $post_id );
+            update_post_meta( $post_id, self::META_KEY, $this->upsert_video_item( $this->get_listing_videos( $post_id ), $item ) );
+        }
+        $item['session_token'] = $token;
         return new WP_REST_Response( $item, 200 );
+    }
+
+    public function validate_native_sessions( $entries, $type, $post_id = 0 ) {
+        if ( ! is_array( $entries ) || count( $entries ) > 10 ) { return new WP_Error( 'invalid_video_sessions', 'Choose at most ten uploaded videos.', array( 'status' => 400 ) ); }
+        foreach ( $entries as $entry ) {
+            $id = absint( $entry['video_id'] ?? 0 );
+            $session = $this->session_for( $id, (string) ( $entry['session_token'] ?? '' ), $post_id );
+            if ( is_wp_error( $session ) || empty( $session['completed'] ) || $session['post_type'] !== $type
+                || ! get_post_meta( $id, '_koopo_geodir_completed_item', true ) ) {
+                return new WP_Error( 'invalid_video_session', 'Complete this video upload again before saving.', array( 'status' => 403 ) );
+            }
+        }
+        return true;
+    }
+
+    public function bind_native_sessions( $entries, $post_id ) {
+        if ( ! $this->can_edit_listing( $post_id ) ) { return new WP_Error( 'forbidden', 'You cannot edit this listing.', array( 'status' => 403 ) ); }
+        $valid = $this->validate_native_sessions( $entries, get_post_type( $post_id ), $post_id );
+        if ( is_wp_error( $valid ) ) { return $valid; }
+        if ( ! $entries ) { return true; } // Saving unrelated fields must not rewrite existing listing media.
+        $items = $this->get_listing_videos( $post_id );
+        foreach ( $entries as $entry ) {
+            $id = absint( $entry['video_id'] );
+            $item = get_post_meta( $id, '_koopo_geodir_completed_item', true );
+            $item['status'] = get_post_meta( $id, Koopo_Video::META_STATUS, true );
+            $session = get_post_meta( $id, self::SESSION_META, true );
+            $session['post_id'] = (int) $post_id;
+            update_post_meta( $id, self::SESSION_META, $session );
+            update_post_meta( $id, '_koopo_video_source_post_id', (int) $post_id );
+            $items = $this->upsert_video_item( $items, $item );
+        }
+        update_post_meta( $post_id, self::META_KEY, $this->sanitize_video_items( $items ) );
+        return true;
     }
 
     public function rest_remove_video( WP_REST_Request $request ) {
         $post_id = absint( (int) $request->get_param( 'post_id' ) );
+        if ( ! $post_id || ( $request['video_id'] && ! get_post_meta( absint( $request['video_id'] ), '_koopo_video_source_post_id', true ) ) ) {
+            $id = absint( $request['video_id'] );
+            $session = $this->session_for( $id, (string) $request['session_token'], $post_id );
+            if ( is_wp_error( $session ) || ( ! empty( $session['post_id'] ) && (int) $session['post_id'] !== $post_id ) ) { return new WP_Error( 'invalid_upload_session', 'Cannot remove this session.', array( 'status' => 403 ) ); }
+            $this->detach_video( $id );
+            return new WP_REST_Response( array( 'removed' => true ) );
+        }
         $provider_video_id = sanitize_text_field( (string) $request->get_param( 'provider_video_id' ) );
 
         if ( $post_id && $provider_video_id && $this->can_edit_listing( $post_id ) ) {
-            $videos = array_values( array_filter( $this->get_listing_videos( $post_id ), function ( $item ) use ( $provider_video_id ) {
+            $videos = array_values( array_filter( $this->get_listing_videos( $post_id ), function ( $item ) use ( $provider_video_id, $post_id ) {
+                if ( ! empty( $item['provider_video_id'] ) && $item['provider_video_id'] === $provider_video_id && ! empty( $item['video_id'] )
+                    && (int) get_post_meta( $item['video_id'], '_koopo_video_source_post_id', true ) === $post_id
+                    && get_post_meta( $item['video_id'], Koopo_Video::META_PROVIDER_ID, true ) === $provider_video_id ) {
+                    $this->detach_video( $item['video_id'] );
+                }
                 return empty( $item['provider_video_id'] ) || $item['provider_video_id'] !== $provider_video_id;
             } ) );
             update_post_meta( $post_id, self::META_KEY, $videos );
         }
 
         return new WP_REST_Response( array( 'removed' => true ), 200 );
+    }
+
+    private function detach_video( $video_id ) {
+        delete_post_meta( $video_id, '_koopo_video_source_post_id' );
+        $session = get_post_meta( $video_id, self::SESSION_META, true );
+        if ( is_array( $session ) ) {
+            $session['completed'] = false;
+            $session['expires'] = 0;
+            update_post_meta( $video_id, self::SESSION_META, $session );
+        }
     }
 
     public function save_listing_videos( $data, $gd_post, $post, $update = false ) {
@@ -287,13 +454,51 @@ class Koopo_Geodir_Bunny_Video {
             return;
         }
 
+        if ( ! $this->can_edit_listing( $post->ID ) || ! isset( $_POST[ self::NONCE . '_nonce' ] )
+            || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST[ self::NONCE . '_nonce' ] ) ), self::NONCE ) ) {
+            return;
+        }
         $raw = wp_unslash( $_POST[ self::FIELD_KEY . '_payload' ] );
         $decoded = json_decode( (string) $raw, true );
         if ( ! is_array( $decoded ) ) {
-            $decoded = array();
+            return;
         }
 
-        update_post_meta( $post->ID, self::META_KEY, $this->sanitize_video_items( $decoded ) );
+        $existing = $this->get_listing_videos( $post->ID );
+        $accepted = array();
+        $bindings = array();
+        foreach ( $decoded as $candidate ) {
+            if ( ! is_array( $candidate ) ) { continue; }
+            $found = false;
+            foreach ( $existing as $item ) {
+                if ( ! empty( $candidate['provider_video_id'] ) && $candidate['provider_video_id'] === $item['provider_video_id'] ) {
+                    $accepted = $this->upsert_video_item( $accepted, $item );
+                    $found = true;
+                    break;
+                }
+            }
+            if ( $found ) { continue; }
+            $video_id = absint( $candidate['video_id'] ?? 0 );
+            $session = $this->session_for( $video_id, (string) ( $candidate['session_token'] ?? '' ), $post->ID );
+            if ( is_wp_error( $session ) || empty( $session['completed'] ) ) { return; }
+            $guid = get_post_meta( $video_id, Koopo_Video::META_PROVIDER_ID, true );
+            $item = $this->build_video_item( $guid, get_the_title( $video_id ) );
+            $item['video_id'] = $video_id;
+            $session['post_id'] = (int) $post->ID;
+            $bindings[ $video_id ] = $session;
+            $accepted = $this->upsert_video_item( $accepted, $item );
+        }
+        foreach ( $bindings as $video_id => $session ) {
+            update_post_meta( $video_id, self::SESSION_META, $session );
+            update_post_meta( $video_id, '_koopo_video_source_post_id', (int) $post->ID );
+        }
+        $kept_ids = array_column( $accepted, 'provider_video_id' );
+        foreach ( $existing as $item ) {
+            if ( ! empty( $item['video_id'] ) && ! in_array( $item['provider_video_id'], $kept_ids, true ) ) {
+                $this->detach_video( $item['video_id'] );
+            }
+        }
+        update_post_meta( $post->ID, self::META_KEY, $this->sanitize_video_items( $accepted ) );
     }
 
     public function append_to_video_tab( $content, $tab, $child = false ) {
@@ -462,6 +667,7 @@ class Koopo_Geodir_Bunny_Video {
             }
 
             $clean[] = array(
+                'video_id'          => absint( $item['video_id'] ?? 0 ),
                 'provider'          => 'bunny',
                 'provider_video_id' => sanitize_text_field( (string) $item['provider_video_id'] ),
                 'status'            => $status,
@@ -506,11 +712,11 @@ class Koopo_Geodir_Bunny_Video {
     }
 
     private function can_edit_listing( $post_id ) {
-        if ( current_user_can( 'manage_options' ) || current_user_can( 'edit_post', $post_id ) ) {
+        if ( current_user_can( 'manage_options' ) ) {
             return true;
         }
 
-        return get_current_user_id() && (int) get_post_field( 'post_author', $post_id ) === get_current_user_id();
+        return class_exists( 'GeoDir_Post_Data' ) && GeoDir_Post_Data::can_edit( $post_id, get_current_user_id() );
     }
 
     private function bunny_provider() {

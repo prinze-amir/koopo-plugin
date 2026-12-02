@@ -104,6 +104,11 @@ if ( ! class_exists( 'Koopo_Dokan_Vendor_Starter_Pack_Assigner' ) ) {
                 return false;
             }
 
+            if ( ! apply_filters( 'koopo_vendor_should_auto_assign_starter_pack', true, $user_id ) ) {
+                delete_user_meta( $user_id, self::META_PENDING );
+                return false;
+            }
+
             if ( absint( get_user_meta( $user_id, 'product_package_id', true ) ) > 0 ) {
                 delete_user_meta( $user_id, self::META_PENDING );
                 return false;

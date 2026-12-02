@@ -24,8 +24,7 @@ if ( ! class_exists( 'Koopo_BuddyBoss_Display_Name' ) ) {
         }
 
         public function filter_bp_display_name( $full_name, $user_id, $current_user_id = 0 ) {
-            unset( $current_user_id );
-            return self::get_user_display_name( $user_id, $full_name );
+            return self::get_user_display_name( $user_id, $full_name, $current_user_id );
         }
 
         public function filter_xprofile_display_name( $display_name, $user_id ) {
@@ -54,7 +53,7 @@ if ( ! class_exists( 'Koopo_BuddyBoss_Display_Name' ) ) {
             return self::get_user_display_name( $user_id, $display_name );
         }
 
-        public static function get_user_display_name( $user_id, $fallback = '' ) {
+        public static function get_user_display_name( $user_id, $fallback = '', $viewer_id = null ) {
             $user_id = absint( (int) $user_id );
             if ( $user_id <= 0 || self::$resolving ) {
                 return self::clean_name( $fallback );
@@ -62,40 +61,77 @@ if ( ! class_exists( 'Koopo_BuddyBoss_Display_Name' ) ) {
 
             self::$resolving = true;
 
-            $choice = self::get_user_display_choice( $user_id );
-            $name   = '';
+            try {
+                $alias_id = self::get_alias_field_id();
+                $hidden_alias = '';
+                if ( $alias_id > 0 && ! self::can_view_field( $alias_id, $user_id, $viewer_id ) ) {
+                    $hidden_alias = self::get_xprofile_field_value( $alias_id, $user_id );
+                }
 
-            switch ( $choice ) {
-                case 'company_name':
-                    $name = self::get_xprofile_field_value( self::get_company_field_id(), $user_id );
-                    break;
+                $choice = self::get_user_display_choice( $user_id );
+                $name   = '';
 
-                case 'first_name':
-                    $name = self::get_first_name( $user_id );
-                    break;
+                switch ( $choice ) {
+                    case 'company_name':
+                        $name = self::get_xprofile_field_value( self::get_company_field_id(), $user_id );
+                        break;
 
-                case 'username':
-                    $user = get_userdata( $user_id );
-                    $name = $user instanceof WP_User ? (string) $user->user_login : '';
-                    break;
+                    case 'first_name':
+                        $name = self::get_first_name( $user_id );
+                        break;
 
-                case 'nickname':
-                    $name = self::get_nickname( $user_id );
-                    break;
+                    case 'username':
+                        $user = get_userdata( $user_id );
+                        $name = $user instanceof WP_User ? (string) $user->user_login : '';
+                        break;
 
-                case 'first_and_lastname':
-                default:
-                    $name = trim( self::get_first_name( $user_id ) . ' ' . self::get_last_name( $user_id ) );
-                    break;
+                    case 'nickname':
+                        $name = self::get_nickname( $user_id, $hidden_alias );
+                        break;
+
+                    case 'first_and_lastname':
+                    default:
+                        $name = trim( self::get_first_name( $user_id ) . ' ' . self::get_last_name( $user_id ) );
+                        break;
+                }
+
+                if ( '' !== $hidden_alias && 0 === strcasecmp( self::clean_name( $name ), $hidden_alias ) ) {
+                    $name = '';
+                }
+                if ( '' === self::clean_name( $name ) ) {
+                    $name = '' !== $hidden_alias
+                        ? self::get_hidden_alias_fallback( $user_id, $hidden_alias )
+                        : self::get_fallback_display_name( $user_id, $fallback );
+                }
+
+                return self::clean_name( $name );
+            } finally {
+                self::$resolving = false;
             }
+        }
 
-            if ( '' === self::clean_name( $name ) ) {
-                $name = self::get_fallback_display_name( $user_id, $fallback );
+        private static function can_view_field( $field_id, $user_id, $viewer_id ) {
+            if ( null === $viewer_id || 0 === (int) $viewer_id ) {
+                $viewer_id = function_exists( 'bb_core_get_viewer_user_id' )
+                    ? bb_core_get_viewer_user_id()
+                    : get_current_user_id();
             }
+            if ( (int) $viewer_id === $user_id ) {
+                return true;
+            }
+            return function_exists( 'bp_xprofile_get_hidden_fields_for_user' )
+                && ! in_array( $field_id, array_map( 'intval', (array) bp_xprofile_get_hidden_fields_for_user( $user_id, (int) $viewer_id ) ), true );
+        }
 
-            self::$resolving = false;
-
-            return self::clean_name( $name );
+        private static function get_hidden_alias_fallback( $user_id, $hidden_alias ) {
+            $user = get_userdata( $user_id );
+            foreach ( [ get_user_meta( $user_id, 'nickname', true ), $user instanceof WP_User ? $user->user_nicename : '' ] as $value ) {
+                $value = self::clean_name( $value );
+                if ( '' !== $value && 0 !== strcasecmp( $value, $hidden_alias ) ) {
+                    return $value;
+                }
+            }
+            return 'Koopo Member';
         }
 
         public static function get_user_display_choice( $user_id ) {
@@ -186,8 +222,8 @@ if ( ! class_exists( 'Koopo_BuddyBoss_Display_Name' ) ) {
             return self::clean_name( get_user_meta( $user_id, 'last_name', true ) );
         }
 
-        private static function get_nickname( $user_id ) {
-            $name = self::get_xprofile_field_value( self::get_alias_field_id(), $user_id );
+        private static function get_nickname( $user_id, $hidden_alias ) {
+            $name = '' === $hidden_alias ? self::get_xprofile_field_value( self::get_alias_field_id(), $user_id ) : '';
             if ( '' !== $name ) {
                 return $name;
             }

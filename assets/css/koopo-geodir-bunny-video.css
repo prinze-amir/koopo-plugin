@@ -45,7 +45,17 @@
     background: #fff;
 }
 
+.koopo-gd-bunny-field__thumbnail {
+    flex: 0 0 auto;
+    width: 72px;
+    aspect-ratio: 16 / 9;
+    object-fit: contain;
+    border-radius: 4px;
+    background: #111;
+}
+
 .koopo-gd-bunny-field__item-copy {
+    flex: 1;
     min-width: 0;
 }
 

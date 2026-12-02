@@ -3,7 +3,7 @@
  * Plugin Name: Koopo
  * Plugin URI: http://www.docs.koopoonline.com/
  * Description: Custom blocks and shortcodes for advance features.
- * Version: 2.80.2
+ * Version: 2.80.13
  * Author: Plu2oprinze
  * Author URI: http://www.koopoonline.com
  */
@@ -28,33 +28,57 @@ require_once __DIR__ . '/includes/commerce/orders/class-koopo-order-details.php'
 Koopo_Order_Details::boot();
 
 function koopo_install_commerce_native_checkout_mu_plugin() {
-    $source = plugin_dir_path( __FILE__ ) . 'includes/commerce/koopo-commerce-native-checkout-mu.php';
-    $target_dir = WP_CONTENT_DIR . '/mu-plugins';
-    $target = $target_dir . '/koopo-commerce-native-checkout.php';
+    $source     = __DIR__ . '/includes/commerce/koopo-commerce-native-checkout-mu.php';
+    $target_dir = WPMU_PLUGIN_DIR;
+    $target     = trailingslashit( $target_dir ) . 'koopo-commerce-native-checkout.php';
 
-    if ( ! file_exists( $source ) ) {
+    if ( ! is_readable( $source ) ) {
         return false;
     }
 
-    if ( ! is_dir( $target_dir ) ) {
-        wp_mkdir_p( $target_dir );
-    }
-
-    if ( ! is_dir( $target_dir ) || ! is_writable( $target_dir ) ) {
+    $source_hash = hash_file( 'sha256', $source );
+    if ( false === $source_hash ) {
         return false;
     }
 
-    $source_hash = md5_file( $source );
-    $target_hash = file_exists( $target ) ? md5_file( $target ) : '';
-    if ( $source_hash && $source_hash === $target_hash ) {
+    if ( is_readable( $target ) && $source_hash === hash_file( 'sha256', $target ) ) {
         return true;
     }
 
-    return copy( $source, $target );
+    if ( ! wp_mkdir_p( $target_dir ) || ! is_writable( $target_dir ) ) {
+        return false;
+    }
+
+    // Stage the file beside the target so readers always see a complete PHP file.
+    $staged = tempnam( $target_dir, '.koopo-checkout-' );
+    if ( false === $staged ) {
+        return false;
+    }
+
+    try {
+        return copy( $source, $staged )
+            && $source_hash === hash_file( 'sha256', $staged )
+            && chmod( $staged, 0644 )
+            && rename( $staged, $target );
+    } finally {
+        if ( file_exists( $staged ) ) {
+            unlink( $staged );
+        }
+    }
 }
 
 register_activation_hook( __FILE__, 'koopo_install_commerce_native_checkout_mu_plugin' );
-add_action( 'plugins_loaded', 'koopo_install_commerce_native_checkout_mu_plugin', 1 );
+
+// Run after deploying an updated bridge template, or to restore a missing or changed copy.
+if ( defined( 'WP_CLI' ) && WP_CLI ) {
+    WP_CLI::add_command( 'koopo commerce repair-native-checkout', static function () {
+        if ( ! koopo_install_commerce_native_checkout_mu_plugin() ) {
+            WP_CLI::error( 'Unable to install the Koopo native checkout MU plugin.' );
+        }
+
+        WP_CLI::success( 'Koopo native checkout MU plugin is in sync.' );
+    } );
+}
 
 add_action( 'plugins_loaded', 'kb_load_textdomain' );
 function kb_load_textdomain() {
@@ -101,6 +125,7 @@ if ( file_exists( plugin_dir_path(__FILE__) . 'includes/dokan-pack-free-checkout
 if ( file_exists( plugin_dir_path( __FILE__ ) . 'includes/dokan/vendor-starter-pack-auto-assign.php' ) ) {
     require_once plugin_dir_path( __FILE__ ) . 'includes/dokan/vendor-starter-pack-auto-assign.php';
 }
+require_once __DIR__ . '/includes/dokan/store-catalog-visibility.php';
 if ( file_exists( plugin_dir_path( __FILE__ ) . 'includes/Buddy boss/class-koopo-buddyboss-profile-tabs.php' ) ) {
     require_once plugin_dir_path( __FILE__ ) . 'includes/Buddy boss/class-koopo-buddyboss-profile-tabs.php';
 }
@@ -135,6 +160,9 @@ if ( file_exists( plugin_dir_path( __FILE__ ) . 'includes/sms-auth/class-koopo-s
 if ( file_exists( plugin_dir_path( __FILE__ ) . 'includes/dokan/koopo-dokan-upgrade.php' ) ) {
 	require_once plugin_dir_path( __FILE__ ) . 'includes/dokan/koopo-dokan-upgrade.php';
 }
+
+require_once __DIR__ . '/includes/geodir-event-archive.php';
+require_once __DIR__ . '/includes/place-commerce/place-commerce.php';
 
 // GeoDirectory Location Manager: restrict footer modal/script to GeoDirectory archive/search pages only.
 if ( file_exists( plugin_dir_path( __FILE__ ) . 'includes/geodir-location-manager-allowlist.php' ) ) {

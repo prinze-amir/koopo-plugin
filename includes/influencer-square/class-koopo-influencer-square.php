@@ -4,6 +4,10 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+require_once __DIR__ . '/class-koopo-influencer-square-revenue.php';
+Koopo_Influencer_Square_Revenue::boot();
+require_once __DIR__ . '/class-koopo-creator-distributions.php';
+Koopo_Creator_Distributions::boot();
 require_once __DIR__ . '/class-koopo-influencer-square-analytics.php';
 require_once __DIR__ . '/class-koopo-influencer-square-rest.php';
 require_once __DIR__ . '/class-koopo-influencer-square-admin.php';
@@ -170,18 +174,19 @@ class Koopo_Influencer_Square {
             'koopo-influencer-square-dashboard',
             plugins_url( 'assets/influencer-square-dashboard.css', __FILE__ ),
             array(),
-            '1.0.0'
+            '2.80.6'
         );
 
         $totals                  = $analytics['totals'];
         $author                  = $analytics['author'];
         $revenue_sharing_enabled = ! empty( $analytics['settings']['revenue_sharing_enabled'] );
         $is_admin_viewer         = current_user_can( 'manage_options' );
-        $colspan                 = $revenue_sharing_enabled ? 7 : 5;
+        $colspan                 = 5;
 
         ob_start();
         ?>
         <section class="koopo-is-dashboard">
+            <?php echo Koopo_Influencer_Square_Revenue::shortcode(array('author_id'=>$author_id)); ?>
             <header class="koopo-is-dashboard__hero">
                 <h2><?php esc_html_e( 'Influencer Square Dashboard', 'koopo' ); ?></h2>
                 <p>
@@ -201,41 +206,8 @@ class Koopo_Influencer_Square {
                 <?php echo $this->dashboard_card( __( 'Comments', 'koopo' ), number_format_i18n( (int) $totals['comments'] ) ); ?>
                 <?php echo $this->dashboard_card( __( 'Likes', 'koopo' ), number_format_i18n( (int) $totals['likes'] ) ); ?>
                 <?php echo $this->dashboard_card( __( 'Dislikes', 'koopo' ), number_format_i18n( (int) $totals['dislikes'] ) ); ?>
-                <?php if ( $revenue_sharing_enabled ) : ?>
-                    <?php echo $this->dashboard_card( __( 'Est. Revenue', 'koopo' ), '$' . number_format_i18n( (float) $totals['estimated_revenue'], 2 ), 'money' ); ?>
-                    <?php echo $this->dashboard_card( __( 'Potential Profit Share', 'koopo' ), '$' . number_format_i18n( (float) $totals['creator_share'], 2 ), 'money' ); ?>
-                <?php endif; ?>
+
             </div>
-
-            <?php if ( $revenue_sharing_enabled ) : ?>
-                <div class="koopo-is-dashboard__meta">
-                    <span><?php esc_html_e( 'Revenue Model:', 'koopo' ); ?> <?php echo esc_html( '$' . number_format_i18n( (float) $analytics['settings']['ad_rpm'], 2 ) ); ?> RPM</span>
-                    <span><?php esc_html_e( 'Creator Share:', 'koopo' ); ?> <?php echo esc_html( number_format_i18n( (float) $analytics['settings']['creator_share_percent'], 2 ) . '%' ); ?></span>
-                    <span><?php esc_html_e( 'View Policy:', 'koopo' ); ?> <?php esc_html_e( 'one qualified view per viewer, per article, per day', 'koopo' ); ?></span>
-                </div>
-            <?php endif; ?>
-
-            <?php if ( $is_admin_viewer ) : ?>
-                <div class="koopo-is-dashboard__admin-earnings">
-                    <h3><?php esc_html_e( 'Admin Earnings (Platform Share)', 'koopo' ); ?></h3>
-                    <?php if ( $revenue_sharing_enabled ) : ?>
-                        <p class="koopo-is-dashboard__admin-amount">
-                            <?php echo esc_html( '$' . number_format_i18n( (float) $totals['admin_share'], 2 ) ); ?>
-                        </p>
-                        <p>
-                            <?php
-                            printf(
-                                /* translators: %s is percentage */
-                                esc_html__( 'Based on %s%% platform share from estimated article revenue for this dashboard scope.', 'koopo' ),
-                                esc_html( number_format_i18n( 100 - (float) $analytics['settings']['creator_share_percent'], 2 ) )
-                            );
-                            ?>
-                        </p>
-                    <?php else : ?>
-                        <p><?php esc_html_e( 'Revenue sharing is disabled. Revenue and payout values are hidden on this dashboard.', 'koopo' ); ?></p>
-                    <?php endif; ?>
-                </div>
-            <?php endif; ?>
 
             <div class="koopo-is-dashboard__table-wrap">
                 <table class="koopo-is-dashboard__table">
@@ -246,10 +218,7 @@ class Koopo_Influencer_Square {
                             <th><?php esc_html_e( 'Comments', 'koopo' ); ?></th>
                             <th><?php esc_html_e( 'Likes', 'koopo' ); ?></th>
                             <th><?php esc_html_e( 'Dislikes', 'koopo' ); ?></th>
-                            <?php if ( $revenue_sharing_enabled ) : ?>
-                                <th><?php esc_html_e( 'Est. Revenue', 'koopo' ); ?></th>
-                                <th><?php esc_html_e( 'Profit Share', 'koopo' ); ?></th>
-                            <?php endif; ?>
+
                         </tr>
                     </thead>
                     <tbody>
@@ -267,10 +236,7 @@ class Koopo_Influencer_Square {
                                     <td><?php echo esc_html( number_format_i18n( (int) $article['comments'] ) ); ?></td>
                                     <td><?php echo esc_html( number_format_i18n( (int) $article['likes'] ) ); ?></td>
                                     <td><?php echo esc_html( number_format_i18n( (int) $article['dislikes'] ) ); ?></td>
-                                    <?php if ( $revenue_sharing_enabled ) : ?>
-                                        <td class="koopo-is-dashboard__money"><?php echo esc_html( '$' . number_format_i18n( (float) $article['estimated_revenue'], 2 ) ); ?></td>
-                                        <td class="koopo-is-dashboard__money"><?php echo esc_html( '$' . number_format_i18n( (float) $article['creator_share'], 2 ) ); ?></td>
-                                    <?php endif; ?>
+
                                 </tr>
                             <?php endforeach; ?>
                         <?php endif; ?>

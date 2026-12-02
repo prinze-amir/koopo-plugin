@@ -49,17 +49,7 @@ class Koopo_Favorites_Admin {
     }
 
     public function sanitize_post_types( $value ) {
-        $all = get_post_types( array( 'public' => true ), 'names' );
-        $all = array_map( 'sanitize_key', array_values( (array) $all ) );
-
-        $types = array_values( array_unique( array_filter( array_map( 'sanitize_key', (array) $value ) ) ) );
-        $types = array_values( array_intersect( $types, $all ) );
-
-        if ( empty( $types ) ) {
-            $types = array( 'post' );
-        }
-
-        return $types;
+        return array_values( array_intersect( Koopo_Favorites_Store::MODULES, array_map( 'sanitize_key', (array) $value ) ) );
     }
 
     public function sanitize_toggle( $value ) {
@@ -71,13 +61,13 @@ class Koopo_Favorites_Admin {
             return;
         }
 
-        $all_post_types = get_post_types( array( 'public' => true ), 'objects' );
+        $modules = $this->service->get_modules();
         $enabled        = $this->service->get_enabled_post_types();
 
         ?>
         <div class="wrap koopo-favorites-admin">
             <h1><?php esc_html_e( 'Favorites Settings', 'koopo' ); ?></h1>
-            <p><?php esc_html_e( 'Enable favorites for selected post types. Users will be able to create lists and save items with the heart button.', 'koopo' ); ?></p>
+            <p><?php esc_html_e( 'Enable favorites for selected modules. Users will be able to create lists and save items with the heart button.', 'koopo' ); ?></p>
 
             <style>
                 .koopo-favorites-admin .koopo-fav-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); max-width: 900px; margin: 18px 0; }
@@ -103,22 +93,21 @@ class Koopo_Favorites_Admin {
                     <label class="koopo-fav-switch" for="koopo_favorites_auto_display">
                         <input type="checkbox" id="koopo_favorites_auto_display" name="<?php echo esc_attr( Koopo_Favorites_Service::OPTION_AUTO_DISPLAY ); ?>" value="1" <?php checked( $this->service->is_auto_display_enabled() ); ?> />
                         <span class="koopo-fav-switch-ui" aria-hidden="true"></span>
-                        <span><?php esc_html_e( 'Auto display favorite icon on enabled post types', 'koopo' ); ?></span>
+                        <span><?php esc_html_e( 'Auto display favorite icon on enabled modules', 'koopo' ); ?></span>
                     </label>
                 </p>
 
-                <h2><?php esc_html_e( 'Enabled Post Types', 'koopo' ); ?></h2>
+                <h2><?php esc_html_e( 'Enabled Modules', 'koopo' ); ?></h2>
                 <div class="koopo-fav-grid">
-                    <?php foreach ( $all_post_types as $post_type ) : ?>
-                        <?php if ( 'attachment' === $post_type->name ) : ?>
-                            <?php continue; ?>
-                        <?php endif; ?>
+                    <?php foreach ( $modules as $module => $label ) :
+                        $post_type = Koopo_Favorites_Store::MODULES[ $module ];
+                        ?>
                         <div class="koopo-fav-card">
                             <label>
-                                <input type="checkbox" name="<?php echo esc_attr( Koopo_Favorites_Service::OPTION_ENABLED_POST_TYPES ); ?>[]" value="<?php echo esc_attr( $post_type->name ); ?>" <?php checked( in_array( $post_type->name, $enabled, true ) ); ?> />
+                                <input type="checkbox" name="<?php echo esc_attr( Koopo_Favorites_Service::OPTION_ENABLED_POST_TYPES ); ?>[]" value="<?php echo esc_attr( $post_type ); ?>" <?php checked( in_array( $post_type, $enabled, true ) ); ?> />
                                 <span>
-                                    <strong><?php echo esc_html( $post_type->labels->singular_name ); ?></strong>
-                                    <small>(<?php echo esc_html( $post_type->name ); ?>)</small>
+                                    <strong><?php echo esc_html( $label ); ?></strong>
+                                    <small>(<?php echo esc_html( $post_type ); ?>)</small>
                                 </span>
                             </label>
                         </div>

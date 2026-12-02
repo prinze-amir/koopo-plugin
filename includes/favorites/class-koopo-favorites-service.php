@@ -4,16 +4,116 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+require_once __DIR__ . '/class-koopo-favorites-store.php';
+
 class Koopo_Favorites_Service {
+    private $store;
+
+    public function __construct() {
+        global $wpdb;
+        $this->store = new Koopo_Favorites_Store( $wpdb );
+    }
+
+    private function with_user( $user_id, callable $operation ) {
+        if ( $user_id < 1 ) {
+            return new WP_Error( 'invalid_user', __( 'Invalid user.', 'koopo' ), array( 'status' => 400 ) );
+        }
+        return $this->store->with_user( $user_id, function () use ( $user_id ) {
+            return $this->migrate_legacy_lists( $user_id );
+        }, $operation );
+    }
+
+    public function get_modules() {
+        return array(
+            'blog'     => __( 'Blog', 'koopo' ),
+            'commerce' => __( 'Products', 'koopo' ),
+            'activity' => __( 'BuddyBoss Activity', 'koopo' ),
+        );
+    }
+
+    public function module_for_post( $post_id ) {
+        return array_search( get_post_type( $post_id ), Koopo_Favorites_Store::MODULES, true ) ?: '';
+    }
+
+    private function module_enabled( $module ) {
+        return isset( Koopo_Favorites_Store::MODULES[ $module ] )
+            && $this->is_post_type_enabled( Koopo_Favorites_Store::MODULES[ $module ] );
+    }
+
+    private function migrate_legacy_lists( $user_id ) {
+        $output = array();
+        foreach ( (array) get_user_meta( $user_id, self::USER_META_LISTS, true ) as $legacy ) {
+            if ( ! is_array( $legacy ) ) {
+                continue;
+            }
+            $list = $this->normalize_list_data( $legacy );
+            $partitions = array();
+            foreach ( $list['items'] as $id ) {
+                $module = $this->module_for_post( $id );
+                if ( 'blog' === $module || 'commerce' === $module ) {
+                    $partitions[ $module ][] = $id;
+                }
+            }
+            if ( ! $list['items'] ) {
+                $partitions['blog'] = array();
+            }
+            // Blog keeps the old share URL when both modules occur in one legacy list.
+            $first = true;
+            foreach ( array( 'blog', 'commerce' ) as $module ) {
+                if ( ! isset( $partitions[ $module ] ) ) {
+                    continue;
+                }
+                $copy = $list;
+                $copy['module'] = $module;
+                $copy['items'] = $partitions[ $module ];
+                if ( $this->is_default_list( $list['id'] ) ) {
+                    $copy['id'] = $this->default_id( $module );
+                } elseif ( ! $first ) {
+                    $copy['id'] = wp_generate_uuid4();
+                }
+                if ( ! $first ) {
+                    $copy['slug'] = $this->generate_share_slug();
+                }
+                $output[] = $copy;
+                $first = false;
+            }
+        }
+        return $output;
+    }
+
+    private function default_id( $module ) {
+        return 'blog' === $module ? self::DEFAULT_LIST_ID : self::DEFAULT_LIST_ID . '-' . $module;
+    }
+
+    private function is_default_list( $list_id ) {
+        return in_array( $list_id, array_map( array( $this, 'default_id' ), array_keys( Koopo_Favorites_Store::MODULES ) ), true );
+    }
+
+    private function get_activity( $id, $public = false ) {
+        if ( ! class_exists( 'BP_Activity_Activity' ) || ! function_exists( 'bb_activity_user_can_view' ) ) {
+            return null;
+        }
+        $activity = new BP_Activity_Activity( $id );
+        if ( empty( $activity->id ) || ! empty( $activity->is_spam )
+            || ( ! empty( $activity->status ) && 'published' !== $activity->status )
+            || ! in_array( $activity->type, array( 'activity_update', 'activity_share' ), true )
+            || ! bb_activity_user_can_view( $activity, get_current_user_id() ) ) {
+            return null;
+        }
+        if ( $public && ( ! empty( $activity->hide_sitewide ) || 'public' !== $activity->privacy || 'groups' === $activity->component ) ) {
+            return null;
+        }
+        return $activity;
+    }
+
     const USER_META_LISTS           = 'koopo_favorites_lists';
     const OPTION_ENABLED_POST_TYPES = 'koopo_favorites_enabled_post_types';
     const OPTION_AUTO_DISPLAY       = 'koopo_favorites_auto_display';
     const OPTION_PUBLIC_INDEX       = 'koopo_favorites_public_index';
-    const OPTION_PUBLIC_INDEX_READY = 'koopo_favorites_public_index_ready';
     const DEFAULT_LIST_ID           = 'koopo-default-favorites';
 
     public function get_default_enabled_post_types() {
-        return array( 'post', 'product', 'tribe_events', 'event' );
+        return array( 'post', 'product' );
     }
 
     public function get_enabled_post_types() {
@@ -23,13 +123,7 @@ class Koopo_Favorites_Service {
             $saved = $this->get_default_enabled_post_types();
         }
 
-        $saved = array_values( array_unique( array_filter( array_map( 'sanitize_key', $saved ) ) ) );
-
-        if ( empty( $saved ) ) {
-            return array( 'post' );
-        }
-
-        return $saved;
+        return array_values( array_intersect( Koopo_Favorites_Store::MODULES, array_map( 'sanitize_key', $saved ) ) );
     }
 
     public function is_post_type_enabled( $post_type ) {
@@ -41,7 +135,11 @@ class Koopo_Favorites_Service {
         return 1 === (int) $enabled;
     }
 
-    public function is_post_favoritable( $post_id ) {
+    public function is_post_favoritable( $post_id, $module = '' ) {
+        if ( 'activity' === $module ) {
+            return $this->module_enabled( $module ) && (bool) $this->get_activity( $post_id );
+        }
+
         $post = get_post( $post_id );
         if ( ! $post instanceof WP_Post ) {
             return false;
@@ -51,45 +149,59 @@ class Koopo_Favorites_Service {
             return false;
         }
 
-        return $this->is_post_type_enabled( $post->post_type );
+        return $this->is_post_type_enabled( $post->post_type ) && ( ! $module || $this->module_for_post( $post_id ) === $module );
     }
 
-    public function get_user_lists( $user_id ) {
+    public function get_user_lists( $user_id, $module = '' ) {
         $user_id = absint( $user_id );
-        if ( ! $user_id ) {
+        if ( ! $user_id || ( $module && ! isset( Koopo_Favorites_Store::MODULES[ $module ] ) ) ) {
             return array();
         }
 
-        $lists = get_user_meta( $user_id, self::USER_META_LISTS, true );
-        if ( ! is_array( $lists ) ) {
-            $lists = array();
-        }
-
-        $normalized = array();
-        foreach ( $lists as $list ) {
-            $normalized[] = $this->normalize_list_data( $list );
-        }
-
-        return $this->ensure_default_list( $user_id, $normalized );
+        return $this->store->for_read( $user_id, function () use ( $user_id ) {
+            return $this->migrate_legacy_lists( $user_id );
+        }, function () use ( $user_id, $module ) {
+            $lists = array_map( array( $this, 'normalize_list_data' ), $this->store->read( $user_id, $module ) );
+            $existing = array_column( $lists, 'id' );
+            $modules = $module ? array( $module ) : array_reverse( array_keys( Koopo_Favorites_Store::MODULES ) );
+            foreach ( $modules as $key ) {
+                if ( ! in_array( $this->default_id( $key ), $existing, true ) && $this->module_enabled( $key ) ) {
+                    array_unshift( $lists, $this->get_default_list_data( $key ) );
+                }
+            }
+            return $lists;
+        } );
     }
 
-    public function get_user_lists_for_response( $user_id, $include_items = true ) {
-        $lists = $this->get_user_lists( $user_id );
+    public function get_user_lists_for_response( $user_id, $include_items = true, $module = '' ) {
+        $lists = $this->get_user_lists( $user_id, $module );
         $output = array();
 
         foreach ( $lists as $list ) {
-            $output[] = $this->format_list_for_response( $list, $user_id, $include_items );
+            if ( $this->module_enabled( $list['module'] ) && ( ! $module || $module === $list['module'] ) ) {
+                $output[] = $this->format_list_for_response( $list, $user_id, $include_items );
+            }
         }
 
         return $output;
     }
 
-    public function create_list( $user_id, $name ) {
+    public function create_list( $user_id, $name, $module = 'blog' ) {
+        return $this->with_user( (int) $user_id, function () use ( $user_id, $name, $module ) {
+            return $this->create_list_locked( $user_id, $name, $module );
+        } );
+    }
+
+    private function create_list_locked( $user_id, $name, $module = 'blog' ) {
         $user_id = absint( $user_id );
         $name    = sanitize_text_field( (string) $name );
 
         if ( ! $user_id ) {
             return new WP_Error( 'invalid_user', __( 'Invalid user.', 'koopo' ), array( 'status' => 400 ) );
+        }
+
+        if ( ! $this->module_enabled( $module ) ) {
+            return new WP_Error( 'module_disabled', __( 'Favorites are unavailable for this module.', 'koopo' ), array( 'status' => 400 ) );
         }
 
         if ( '' === $name ) {
@@ -98,7 +210,7 @@ class Koopo_Favorites_Service {
 
         $lists = $this->get_user_lists( $user_id );
 
-        if ( count( $lists ) >= 100 ) {
+        if ( count( array_keys( array_column( $lists, 'module' ), $module, true ) ) >= 100 ) {
             return new WP_Error( 'too_many_lists', __( 'You have reached the maximum number of lists.', 'koopo' ), array( 'status' => 400 ) );
         }
 
@@ -106,6 +218,7 @@ class Koopo_Favorites_Service {
             array(
                 'id'         => wp_generate_uuid4(),
                 'name'       => $name,
+                'module'     => $module,
                 'slug'       => $this->generate_share_slug(),
                 'is_public'  => false,
                 'items'      => array(),
@@ -121,10 +234,16 @@ class Koopo_Favorites_Service {
     }
 
     public function update_list( $user_id, $list_id, $data ) {
+        return $this->with_user( (int) $user_id, function () use ( $user_id, $list_id, $data ) {
+            return $this->update_list_locked( $user_id, $list_id, $data );
+        } );
+    }
+
+    private function update_list_locked( $user_id, $list_id, $data ) {
         $user_id = absint( $user_id );
         $list_id = sanitize_text_field( (string) $list_id );
 
-        if ( self::DEFAULT_LIST_ID === $list_id && isset( $data['name'] ) ) {
+        if ( $this->is_default_list( $list_id ) && isset( $data['name'] ) ) {
             unset( $data['name'] );
         }
 
@@ -148,7 +267,7 @@ class Koopo_Favorites_Service {
                 }
             }
 
-            if ( self::DEFAULT_LIST_ID === $list['id'] ) {
+            if ( $this->is_default_list( $list['id'] ) ) {
                 $list['name'] = $this->get_default_list_name();
             }
 
@@ -163,10 +282,16 @@ class Koopo_Favorites_Service {
     }
 
     public function delete_list( $user_id, $list_id ) {
+        return $this->with_user( (int) $user_id, function () use ( $user_id, $list_id ) {
+            return $this->delete_list_locked( $user_id, $list_id );
+        } );
+    }
+
+    private function delete_list_locked( $user_id, $list_id ) {
         $user_id = absint( $user_id );
         $list_id = sanitize_text_field( (string) $list_id );
 
-        if ( self::DEFAULT_LIST_ID === $list_id ) {
+        if ( $this->is_default_list( $list_id ) ) {
             return new WP_Error( 'cannot_delete_default_list', __( 'The default Favorites list cannot be deleted.', 'koopo' ), array( 'status' => 400 ) );
         }
 
@@ -192,17 +317,23 @@ class Koopo_Favorites_Service {
     }
 
     public function add_item_to_list( $user_id, $list_id, $post_id ) {
+        return $this->with_user( (int) $user_id, function () use ( $user_id, $list_id, $post_id ) {
+            return $this->add_item_to_list_locked( $user_id, $list_id, $post_id );
+        } );
+    }
+
+    private function add_item_to_list_locked( $user_id, $list_id, $post_id ) {
         $user_id = absint( $user_id );
         $post_id = absint( $post_id );
-
-        if ( ! $this->is_post_favoritable( $post_id ) ) {
-            return new WP_Error( 'post_not_favoritable', __( 'This post type cannot be favorited.', 'koopo' ), array( 'status' => 400 ) );
-        }
 
         $lists = $this->get_user_lists( $user_id );
         foreach ( $lists as $index => $list ) {
             if ( $list['id'] !== $list_id ) {
                 continue;
+            }
+
+            if ( ! $this->is_post_favoritable( $post_id, $list['module'] ) ) {
+                return new WP_Error( 'post_not_favoritable', __( 'This item is unavailable in this list’s module.', 'koopo' ), array( 'status' => 400 ) );
             }
 
             if ( ! in_array( $post_id, $list['items'], true ) ) {
@@ -220,6 +351,12 @@ class Koopo_Favorites_Service {
     }
 
     public function remove_item_from_list( $user_id, $list_id, $post_id ) {
+        return $this->with_user( (int) $user_id, function () use ( $user_id, $list_id, $post_id ) {
+            return $this->remove_item_from_list_locked( $user_id, $list_id, $post_id );
+        } );
+    }
+
+    private function remove_item_from_list_locked( $user_id, $list_id, $post_id ) {
         $user_id = absint( $user_id );
         $post_id = absint( $post_id );
 
@@ -264,41 +401,21 @@ class Koopo_Favorites_Service {
             return new WP_Error( 'source_list_not_found', __( 'Source list not found.', 'koopo' ), array( 'status' => 404 ) );
         }
 
-        if ( '' !== $target_list_id ) {
-            $target_list = $this->get_list_by_id( $user_id, $target_list_id );
-            if ( ! $target_list ) {
-                return new WP_Error( 'target_list_not_found', __( 'Target list not found.', 'koopo' ), array( 'status' => 404 ) );
-            }
-        } elseif ( '' !== $target_list_name ) {
-            $target_list = $this->get_or_create_list_by_name( $user_id, $target_list_name );
-            if ( is_wp_error( $target_list ) ) {
-                return $target_list;
-            }
-        } else {
-            return new WP_Error( 'target_list_required', __( 'A target list is required.', 'koopo' ), array( 'status' => 400 ) );
+        $result = $this->bulk_update_items( $user_id, $source_list_id, array( $post_id ), $mode, $target_list_id, $target_list_name );
+        if ( ! is_wp_error( $result ) ) {
+            $result['mode'] = $mode;
+            $result['post_id'] = $post_id;
         }
-
-        $add_result = $this->add_item_to_list( $user_id, $target_list['id'], $post_id );
-        if ( is_wp_error( $add_result ) ) {
-            return $add_result;
-        }
-
-        if ( 'move' === $mode && $source_list['id'] !== $target_list['id'] ) {
-            $remove_result = $this->remove_item_from_list( $user_id, $source_list['id'], $post_id );
-            if ( is_wp_error( $remove_result ) ) {
-                return $remove_result;
-            }
-        }
-
-        return array(
-            'mode'        => $mode,
-            'post_id'     => $post_id,
-            'source_list' => $this->format_list_for_response( $this->get_list_by_id( $user_id, $source_list['id'] ), $user_id, true ),
-            'target_list' => $this->format_list_for_response( $this->get_list_by_id( $user_id, $target_list['id'] ), $user_id, true ),
-        );
+        return $result;
     }
 
     public function bulk_update_items( $user_id, $source_list_id, $post_ids, $operation = 'remove', $target_list_id = '', $target_list_name = '' ) {
+        return $this->with_user( (int) $user_id, function () use ( $user_id, $source_list_id, $post_ids, $operation, $target_list_id, $target_list_name ) {
+            return $this->bulk_update_items_locked( $user_id, $source_list_id, $post_ids, $operation, $target_list_id, $target_list_name );
+        } );
+    }
+
+    private function bulk_update_items_locked( $user_id, $source_list_id, $post_ids, $operation = 'remove', $target_list_id = '', $target_list_name = '' ) {
         $user_id        = absint( $user_id );
         $source_list_id = sanitize_text_field( (string) $source_list_id );
         $operation      = sanitize_key( (string) $operation );
@@ -329,7 +446,13 @@ class Koopo_Favorites_Service {
 
         $target_index = null;
         if ( in_array( $operation, array( 'copy', 'move' ), true ) ) {
-            $target_index = $this->resolve_target_list_index( $lists, $target_list_id, $target_list_name );
+            $module = $lists[ $source_index ]['module'];
+            foreach ( $selected_ids as $item_id ) {
+                if ( ! $this->is_post_favoritable( $item_id, $module ) ) {
+                    return new WP_Error( 'post_not_favoritable', __( 'A selected item is unavailable.', 'koopo' ), array( 'status' => 400 ) );
+                }
+            }
+            $target_index = $this->resolve_target_list_index( $lists, $module, $target_list_id, $target_list_name );
 
             if ( is_wp_error( $target_index ) ) {
                 return $target_index;
@@ -381,13 +504,14 @@ class Koopo_Favorites_Service {
         return $response;
     }
 
-    public function get_post_status_for_user( $user_id, $post_id ) {
+    public function get_post_status_for_user( $user_id, $post_id, $module = '' ) {
         $user_id = absint( $user_id );
         $post_id = absint( $post_id );
 
+        $module = $module ?: $this->module_for_post( $post_id );
         $list_ids = array();
-        foreach ( $this->get_user_lists( $user_id ) as $list ) {
-            if ( in_array( $post_id, $list['items'], true ) ) {
+        foreach ( $module ? $this->get_user_lists( $user_id, $module ) : array() as $list ) {
+            if ( $module === $list['module'] && in_array( $post_id, $list['items'], true ) ) {
                 $list_ids[] = $list['id'];
             }
         }
@@ -424,7 +548,7 @@ class Koopo_Favorites_Service {
             return null;
         }
 
-        $formatted            = $this->format_list_for_response( $shared_data['list'], $shared_data['user']->ID, true );
+        $formatted            = $this->format_list_for_response( $shared_data['list'], $shared_data['user']->ID, true, true );
         $owner_display_name   = function_exists( 'koopo_get_user_display_name' ) ? koopo_get_user_display_name( $shared_data['user']->ID, $shared_data['user']->display_name ) : $shared_data['user']->display_name;
         $formatted['owner']   = array(
             'id'           => (int) $shared_data['user']->ID,
@@ -465,13 +589,19 @@ class Koopo_Favorites_Service {
                 function_exists( 'koopo_get_user_display_name' ) ? koopo_get_user_display_name( $shared_data['user']->ID, $shared_data['user']->display_name ) : $shared_data['user']->display_name
             );
 
-        $created_list = $this->create_list( $user_id, $import_name );
+        return $this->with_user( $user_id, function () use ( $user_id, $import_name, $shared_data ) {
+            return $this->import_list( $user_id, $import_name, $shared_data );
+        } );
+    }
+
+    private function import_list( $user_id, $import_name, $shared_data ) {
+        $created_list = $this->create_list( $user_id, $import_name, $shared_data['list']['module'] );
 
         if ( is_wp_error( $created_list ) ) {
             return $created_list;
         }
 
-        $post_ids = $this->normalize_post_ids( wp_list_pluck( $this->build_items_payload( $shared_data['list']['items'] ), 'post_id' ) );
+        $post_ids = $this->normalize_post_ids( wp_list_pluck( $this->build_items_payload( $shared_data['list']['items'], $shared_data['list']['module'], true ), 'post_id' ) );
 
         if ( ! empty( $post_ids ) ) {
             $lists        = $this->get_user_lists( $user_id );
@@ -517,7 +647,7 @@ class Koopo_Favorites_Service {
         }
 
         $items_html = '';
-        foreach ( $this->build_items_payload( $list['items'] ) as $item ) {
+        foreach ( $this->build_items_payload( $list['items'], $list['module'], true ) as $item ) {
             $items_html .= '<li><a href="' . esc_url( $item['url'] ) . '">' . esc_html( $item['title'] ) . '</a></li>';
         }
 
@@ -547,15 +677,16 @@ class Koopo_Favorites_Service {
         );
     }
 
-    public function format_list_for_response( $list, $user_id, $include_items = true ) {
+    public function format_list_for_response( $list, $user_id, $include_items = true, $public = false ) {
         $list = $this->normalize_list_data( $list );
 
         $response = array(
             'id'         => $list['id'],
+            'module'     => $list['module'],
             'name'       => $list['name'],
             'slug'       => $list['slug'],
             'is_public'  => (bool) $list['is_public'],
-            'is_default' => self::DEFAULT_LIST_ID === $list['id'],
+            'is_default' => $this->is_default_list( $list['id'] ),
             'items_count'=> count( $list['items'] ),
             'created_at' => $list['created_at'],
             'updated_at' => $list['updated_at'],
@@ -564,17 +695,22 @@ class Koopo_Favorites_Service {
         );
 
         if ( $include_items ) {
-            $response['items'] = $this->build_items_payload( $list['items'] );
+            $response['items'] = $this->build_items_payload( $list['items'], $list['module'], $public );
+            if ( $public ) {
+                $response['items_count'] = count( $response['items'] );
+            }
         }
 
         return $response;
     }
 
     private function save_user_lists( $user_id, $lists ) {
-        $normalized_lists = array_values( $lists );
-
-        update_user_meta( $user_id, self::USER_META_LISTS, $normalized_lists );
-        $this->sync_public_index_for_user( $user_id, $normalized_lists );
+        $persisted = array_column( $this->store->read( $user_id ), 'id' );
+        $lists = array_filter( $lists, function ( $list ) use ( $persisted ) {
+            return ! $this->is_default_list( $list['id'] ) || $list['items'] || $list['is_public']
+                || in_array( $list['id'], $persisted, true );
+        } );
+        $this->store->save( $user_id, $lists );
     }
 
     private function normalize_list_data( $list ) {
@@ -586,12 +722,13 @@ class Koopo_Favorites_Service {
         $id   = ! empty( $list['id'] ) ? sanitize_text_field( (string) $list['id'] ) : wp_generate_uuid4();
         $name = ! empty( $list['name'] ) ? sanitize_text_field( (string) $list['name'] ) : $this->get_default_list_name();
 
-        if ( self::DEFAULT_LIST_ID === $id ) {
+        if ( $this->is_default_list( $id ) ) {
             $name = $this->get_default_list_name();
         }
 
         return array(
             'id'         => $id,
+            'module'     => $list['module'] ?? 'blog',
             'name'       => $name,
             'slug'       => ! empty( $list['slug'] ) ? sanitize_title( (string) $list['slug'] ) : $this->generate_share_slug(),
             'is_public'  => ! empty( $list['is_public'] ),
@@ -601,50 +738,15 @@ class Koopo_Favorites_Service {
         );
     }
 
-    private function ensure_default_list( $user_id, $lists ) {
-        $default_index = null;
-        $changed       = false;
-
-        foreach ( $lists as $index => $list ) {
-            if ( self::DEFAULT_LIST_ID !== $list['id'] ) {
-                continue;
-            }
-
-            $default_index = $index;
-            if ( $list['name'] !== $this->get_default_list_name() ) {
-                $list['name'] = $this->get_default_list_name();
-                $lists[ $index ] = $this->normalize_list_data( $list );
-                $changed = true;
-            }
-            break;
-        }
-
-        if ( null === $default_index ) {
-            array_unshift( $lists, $this->get_default_list_data() );
-            $changed = true;
-        } elseif ( 0 !== $default_index ) {
-            $default = $lists[ $default_index ];
-            unset( $lists[ $default_index ] );
-            array_unshift( $lists, $default );
-            $lists   = array_values( $lists );
-            $changed = true;
-        }
-
-        if ( $changed ) {
-            $this->save_user_lists( $user_id, $lists );
-        }
-
-        return $lists;
-    }
-
     private function get_default_list_name() {
         return __( 'Favorites', 'koopo' );
     }
 
-    private function get_default_list_data() {
+    private function get_default_list_data( $module ) {
         return $this->normalize_list_data(
             array(
-                'id'         => self::DEFAULT_LIST_ID,
+                'id'         => $this->default_id( $module ),
+                'module'     => $module,
                 'name'       => $this->get_default_list_name(),
                 'slug'       => $this->generate_share_slug(),
                 'is_public'  => false,
@@ -656,7 +758,7 @@ class Koopo_Favorites_Service {
     }
 
     private function generate_share_slug() {
-        return sanitize_title( wp_generate_password( 10, false, false ) );
+        return sanitize_title( wp_generate_password( 24, false, false ) );
     }
 
     private function normalize_post_ids( $post_ids ) {
@@ -677,13 +779,13 @@ class Koopo_Favorites_Service {
         return null;
     }
 
-    private function find_list_index_by_name( $lists, $name ) {
+    private function find_list_index_by_name( $lists, $name, $module ) {
         $needle = function_exists( 'mb_strtolower' ) ? mb_strtolower( sanitize_text_field( (string) $name ) ) : strtolower( sanitize_text_field( (string) $name ) );
 
         foreach ( (array) $lists as $index => $list ) {
             $haystack = function_exists( 'mb_strtolower' ) ? mb_strtolower( $list['name'] ) : strtolower( $list['name'] );
 
-            if ( $needle === $haystack ) {
+            if ( $module === $list['module'] && $needle === $haystack ) {
                 return (int) $index;
             }
         }
@@ -691,14 +793,14 @@ class Koopo_Favorites_Service {
         return null;
     }
 
-    private function resolve_target_list_index( &$lists, $target_list_id = '', $target_list_name = '' ) {
+    private function resolve_target_list_index( &$lists, $module, $target_list_id = '', $target_list_name = '' ) {
         $target_list_id   = sanitize_text_field( (string) $target_list_id );
         $target_list_name = sanitize_text_field( (string) $target_list_name );
 
         if ( '' !== $target_list_id ) {
             $index = $this->find_list_index_by_id( $lists, $target_list_id );
 
-            if ( null === $index ) {
+            if ( null === $index || $module !== $lists[ $index ]['module'] ) {
                 return new WP_Error( 'target_list_not_found', __( 'Target list not found.', 'koopo' ), array( 'status' => 404 ) );
             }
 
@@ -709,13 +811,13 @@ class Koopo_Favorites_Service {
             return null;
         }
 
-        $existing_index = $this->find_list_index_by_name( $lists, $target_list_name );
+        $existing_index = $this->find_list_index_by_name( $lists, $target_list_name, $module );
 
         if ( null !== $existing_index ) {
             return $existing_index;
         }
 
-        if ( count( $lists ) >= 100 ) {
+        if ( count( array_keys( array_column( $lists, 'module' ), $module, true ) ) >= 100 ) {
             return new WP_Error( 'too_many_lists', __( 'You have reached the maximum number of lists.', 'koopo' ), array( 'status' => 400 ) );
         }
 
@@ -725,6 +827,7 @@ class Koopo_Favorites_Service {
                 array(
                     'id'         => wp_generate_uuid4(),
                     'name'       => $target_list_name,
+                    'module'     => $module,
                     'slug'       => $this->generate_share_slug(),
                     'is_public'  => false,
                     'items'      => array(),
@@ -737,149 +840,29 @@ class Koopo_Favorites_Service {
         return 0;
     }
 
-    private function get_or_create_list_by_name( $user_id, $name ) {
-        $name = sanitize_text_field( (string) $name );
-
-        if ( '' === $name ) {
-            return new WP_Error( 'invalid_name', __( 'List name is required.', 'koopo' ), array( 'status' => 400 ) );
-        }
-
-        $existing_list = $this->find_user_list_by_name( $user_id, $name );
-        if ( $existing_list ) {
-            return $existing_list;
-        }
-
-        $created_list = $this->create_list( $user_id, $name );
-        if ( is_wp_error( $created_list ) ) {
-            return $created_list;
-        }
-
-        return $this->get_list_by_id( $user_id, $created_list['id'] );
-    }
-
-    private function find_user_list_by_name( $user_id, $name ) {
-        $needle = function_exists( 'mb_strtolower' ) ? mb_strtolower( sanitize_text_field( (string) $name ) ) : strtolower( sanitize_text_field( (string) $name ) );
-
-        foreach ( $this->get_user_lists( $user_id ) as $list ) {
-            $haystack = function_exists( 'mb_strtolower' ) ? mb_strtolower( $list['name'] ) : strtolower( $list['name'] );
-            if ( $needle === $haystack ) {
-                return $list;
-            }
-        }
-
-        return null;
-    }
-
     private function find_public_list_data_by_slug( $slug ) {
         $slug = sanitize_title( (string) $slug );
-
         if ( '' === $slug ) {
             return null;
         }
 
-        $index = $this->get_public_index();
-        if ( empty( $index[ $slug ]['user_id'] ) || empty( $index[ $slug ]['list_id'] ) ) {
-            return null;
+        $user_id = $this->store->public_owner( $slug );
+        if ( ! $user_id ) {
+            // The legacy index lets old URLs trigger the owner's migration before their first visit.
+            $legacy_index = get_option( self::OPTION_PUBLIC_INDEX, array() );
+            $user_id = (int) ( $legacy_index[ $slug ]['user_id'] ?? 0 );
         }
 
-        $user_id = absint( $index[ $slug ]['user_id'] );
-        $list_id = sanitize_text_field( (string) $index[ $slug ]['list_id'] );
-        $user    = get_userdata( $user_id );
-
+        $user = $user_id ? get_userdata( $user_id ) : null;
         if ( ! $user instanceof WP_User ) {
             return null;
         }
-
-        $list = $this->get_list_by_id( $user_id, $list_id );
-        if ( empty( $list ) || empty( $list['is_public'] ) || $slug !== $list['slug'] ) {
-            $this->sync_public_index_for_user( $user_id, $this->get_user_lists( $user_id ) );
-            return null;
-        }
-
-        return array(
-            'user' => $user,
-            'list' => $list,
-        );
-    }
-
-    private function get_public_index() {
-        $index = get_option( self::OPTION_PUBLIC_INDEX, null );
-        $ready = (int) get_option( self::OPTION_PUBLIC_INDEX_READY, 0 );
-
-        if ( is_array( $index ) && 1 === $ready ) {
-            return $index;
-        }
-
-        $index = $this->rebuild_public_index();
-
-        return $index;
-    }
-
-    private function rebuild_public_index() {
-        $index = array();
-        $users = get_users(
-            array(
-                'fields'   => array( 'ID' ),
-                'meta_key' => self::USER_META_LISTS,
-                'number'   => -1,
-            )
-        );
-
-        foreach ( $users as $user ) {
-            $lists = $this->get_user_lists( $user->ID );
-            foreach ( $lists as $list ) {
-                if ( empty( $list['is_public'] ) || empty( $list['slug'] ) ) {
-                    continue;
-                }
-
-                $index[ $list['slug'] ] = array(
-                    'user_id' => (int) $user->ID,
-                    'list_id' => $list['id'],
-                );
+        foreach ( $this->get_user_lists( $user_id ) as $list ) {
+            if ( $slug === $list['slug'] && $list['is_public'] && $this->module_enabled( $list['module'] ) ) {
+                return array( 'user' => $user, 'list' => $list );
             }
         }
-
-        update_option( self::OPTION_PUBLIC_INDEX, $index, false );
-        update_option( self::OPTION_PUBLIC_INDEX_READY, 1, false );
-
-        return $index;
-    }
-
-    private function sync_public_index_for_user( $user_id, $lists ) {
-        $user_id = absint( $user_id );
-        if ( ! $user_id ) {
-            return;
-        }
-
-        $ready = (int) get_option( self::OPTION_PUBLIC_INDEX_READY, 0 );
-        if ( 1 !== $ready ) {
-            $this->rebuild_public_index();
-            return;
-        }
-
-        $index = get_option( self::OPTION_PUBLIC_INDEX, array() );
-        if ( ! is_array( $index ) ) {
-            $index = array();
-        }
-
-        foreach ( $index as $slug => $entry ) {
-            if ( isset( $entry['user_id'] ) && (int) $entry['user_id'] === $user_id ) {
-                unset( $index[ $slug ] );
-            }
-        }
-
-        foreach ( (array) $lists as $list ) {
-            if ( empty( $list['is_public'] ) || empty( $list['slug'] ) || empty( $list['id'] ) ) {
-                continue;
-            }
-
-            $index[ $list['slug'] ] = array(
-                'user_id' => $user_id,
-                'list_id' => $list['id'],
-            );
-        }
-
-        update_option( self::OPTION_PUBLIC_INDEX, $index, false );
+        return null;
     }
 
     private function get_post_type_label( $post_type ) {
@@ -891,11 +874,156 @@ class Koopo_Favorites_Service {
         return ucwords( str_replace( array( '-', '_' ), ' ', (string) $post_type ) );
     }
 
-    private function build_items_payload( $post_ids ) {
+    private function activity_source( $activity, $public ) {
+        $seen = array();
+        for ( $depth = 0; $activity && $depth < 8; $depth++ ) {
+            $id = (int) $activity->id;
+            if ( isset( $seen[ $id ] ) ) {
+                return null;
+            }
+            $seen[ $id ] = true;
+            $source_id = absint( bp_activity_get_meta( $id, 'shared_activity_id', true ) );
+            if ( ! $source_id ) {
+                $legacy = bp_activity_get_meta( $id, '_koopo_share_reference', true );
+                if ( is_array( $legacy ) && 'activity' === ( $legacy['type'] ?? '' ) ) {
+                    $source_id = absint( $legacy['id'] ?? 0 );
+                }
+            }
+            if ( ! $source_id ) {
+                return 'activity_share' === $activity->type ? null : $activity;
+            }
+            $activity = $this->get_activity( $source_id, $public );
+        }
+
+        return null;
+    }
+
+    private function activity_excerpt( $content, $words ) {
+        return wp_trim_words( html_entity_decode( wp_strip_all_tags( strip_shortcodes( is_string( $content ) ? $content : '' ), true ), ENT_QUOTES, 'UTF-8' ), $words );
+    }
+
+    private function build_activity_preview( $activity, $public ) {
+        $source = $this->activity_source( $activity, $public );
+        $is_shared = ! $source || (int) $source->id !== (int) $activity->id;
+        $caption = $is_shared ? $this->activity_excerpt( $activity->content, 35 ) : '';
+        $author = $source ? bp_core_get_user_displayname( $source->user_id ) : '';
+        $link = $source ? bp_activity_get_meta( $source->id, '_link_preview_data', true ) : array();
+        $link = is_array( $link ) ? array_filter( $link, 'is_scalar' ) : array();
+        $excerpt = $source ? $this->activity_excerpt( $source->content, 55 ) : '';
+        $media = $source ? $this->activity_preview_media( $source, $link, $public ) : array();
+        $title = $this->activity_excerpt( $link['title'] ?? '', 18 );
+        if ( ! $title ) {
+            $title = $author ?: ( $is_shared ? __( 'Original post unavailable', 'koopo' ) : __( 'Activity Post', 'koopo' ) );
+        }
+
+        return array(
+            'post_id'         => (int) $activity->id,
+            'post_type'       => 'activity',
+            'post_type_label' => __( 'Activity', 'koopo' ),
+            'title'           => $title,
+            'url'             => esc_url_raw( bp_activity_get_permalink( $activity->id, $activity ) ),
+            'date_gmt'        => $activity->date_recorded,
+            'thumbnail'       => $media[0]['url'] ?? '',
+            'preview'         => array(
+                'caption'     => $caption,
+                'excerpt'     => $excerpt ?: $this->activity_excerpt( $link['description'] ?? '', 45 ),
+                'shared_by'   => $is_shared ? bp_core_get_user_displayname( $activity->user_id ) : '',
+                'author'      => $author,
+                'link_domain' => wp_parse_url( (string) ( $link['url'] ?? '' ), PHP_URL_HOST ) ?: '',
+                'media'       => $media,
+            ),
+        );
+    }
+
+    private function activity_preview_media( $activity, $link, $public ) {
+        $id = (int) $activity->id;
+        $previews = array();
+        foreach ( array( 'image' => 'bp_media_ids', 'video' => 'bp_video_ids' ) as $kind => $key ) {
+            $ids = bp_activity_get_meta( $id, $key, true );
+            if ( ! $ids && 'image' === $kind ) {
+                $ids = bp_activity_get_meta( $id, 'bp_media_id', true );
+            }
+            foreach ( array_slice( wp_parse_id_list( $ids ), 0, 6 ) as $media_id ) {
+                if ( 'image' === $kind && function_exists( 'bp_media_get_preview_image_url' ) ) {
+                    $item = new BP_Media( $media_id );
+                } elseif ( 'video' === $kind && function_exists( 'bb_video_get_thumb_url' ) ) {
+                    $item = new BP_Video( $media_id );
+                } else {
+                    break;
+                }
+
+                if ( empty( $item->id ) || empty( $item->attachment_id ) || ! in_array( $item->status, array( '', 'published' ), true ) ) {
+                    continue;
+                }
+                $parent_key = 'image' === $kind ? 'bp_media_parent_activity_id' : 'bp_video_parent_activity_id';
+                $parent_id = (int) get_post_meta( $item->attachment_id, $parent_key, true );
+                if ( $id !== (int) $item->activity_id && $id !== $parent_id ) {
+                    continue;
+                }
+                if ( $public && ( 'public' !== $item->privacy || ! empty( $item->group_id ) ) ) {
+                    continue;
+                }
+
+                if ( 'image' === $kind ) {
+                    $url = bp_media_get_preview_image_url( $media_id, $item->attachment_id );
+                } else {
+                    $thumbnail_id = bb_get_video_thumb_id( $item->attachment_id );
+                    $url = $thumbnail_id ? bb_video_get_thumb_url( $media_id, $thumbnail_id ) : '';
+                }
+                $url = esc_url_raw( $url, array( 'http', 'https' ) );
+                if ( $url || 'video' === $kind ) {
+                    $previews[] = array( 'url' => $url, 'kind' => $kind );
+                }
+                if ( count( $previews ) >= 3 ) {
+                    return $previews;
+                }
+            }
+        }
+
+        if ( $previews ) {
+            return $previews;
+        }
+
+        $cover = '';
+        if ( function_exists( 'bb_pro_activity_post_feature_image_instance' ) ) {
+            $feature = bb_pro_activity_post_feature_image_instance();
+            if ( $feature && method_exists( $feature, 'bb_get_feature_image_data' ) ) {
+                $data = $feature->bb_get_feature_image_data( $id );
+                $cover = $data['url'] ?? '';
+            }
+        }
+        if ( ! $cover && ! empty( $link['attachment_id'] ) ) {
+            $cover = wp_get_attachment_image_url( absint( $link['attachment_id'] ), 'medium_large' );
+        }
+        $cover = $cover ?: ( $link['image_url'] ?? '' );
+        if ( ! $cover ) {
+            $gif = bp_activity_get_meta( $id, '_gif_data', true );
+            $still = is_array( $gif ) ? ( $gif['still'] ?? '' ) : '';
+            $cover = is_numeric( $still ) ? wp_get_attachment_url( (int) $still ) : $still;
+        }
+        if ( ! $cover ) {
+            $html = new WP_HTML_Tag_Processor( $activity->content );
+            if ( $html->next_tag( 'IMG' ) ) {
+                $cover = $html->get_attribute( 'src' );
+            }
+        }
+
+        $cover = esc_url_raw( is_string( $cover ) ? $cover : '', array( 'http', 'https' ) );
+        return $cover ? array( array( 'url' => $cover, 'kind' => 'image' ) ) : array();
+    }
+
+    private function build_items_payload( $post_ids, $module, $public = false ) {
         $items = array();
         foreach ( (array) $post_ids as $post_id ) {
             $post_id = absint( $post_id );
-            if ( ! $this->is_post_favoritable( $post_id ) ) {
+            if ( 'activity' === $module ) {
+                $activity = $this->module_enabled( $module ) ? $this->get_activity( $post_id, $public ) : null;
+                if ( $activity ) {
+                    $items[] = $this->build_activity_preview( $activity, $public );
+                }
+                continue;
+            }
+            if ( ! $this->is_post_favoritable( $post_id, $module ) ) {
                 continue;
             }
 

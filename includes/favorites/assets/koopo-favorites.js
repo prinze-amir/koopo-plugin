@@ -23,34 +23,24 @@
     function api(path, options) {
         options = options || {};
 
-        var method = options.method || 'GET';
-        var headers = {
-            'X-WP-Nonce': cfg.nonce
-        };
+        var payload = new URLSearchParams({
+            action: 'koopo_favorites',
+            path: path,
+            method: options.method || 'GET',
+            nonce: cfg.nonce,
+            payload: JSON.stringify(options.body || {})
+        });
 
-        if (method !== 'GET' && method !== 'DELETE') {
-            headers['Content-Type'] = 'application/json';
-        }
-
-        return fetch(cfg.restBase + path, {
-            method: method,
+        return fetch(cfg.ajaxUrl, {
+            method: 'POST',
             credentials: 'same-origin',
-            headers: headers,
-            body: options.body ? JSON.stringify(options.body) : undefined
-        }).then(function (res) {
-            return res.text().then(function (text) {
-                var data = {};
-                if (text) {
-                    try {
-                        data = JSON.parse(text);
-                    } catch (e) {
-                        data = {};
-                    }
+            body: payload
+        }).then(function (response) {
+            return response.json().then(function (result) {
+                if (!response.ok || !result.success) {
+                    throw new Error((result.data && result.data.message) || cfg.i18n.error);
                 }
-                if (!res.ok) {
-                    throw new Error((data && data.message) || cfg.i18n.error);
-                }
-                return data;
+                return result.data;
             });
         });
     }
@@ -74,7 +64,7 @@
         });
     }
 
-    function ensurePostStatus(postId) {
+    function ensurePostStatus(postId, module) {
         postId = parseInt(postId, 10);
         if (!cfg.isLoggedIn || !postId) {
             return Promise.resolve({
@@ -84,9 +74,9 @@
             });
         }
 
-        return api('/post/' + postId + '/status').then(function (status) {
-            state.postStatus[String(postId)] = status;
-            syncHeartButtons(postId);
+        return api('/post/' + postId + '/status', { body: { module: module } }).then(function (status) {
+            state.postStatus[module + '/' + postId] = status;
+            syncHeartButtons(postId, module);
             return status;
         });
     }
@@ -99,7 +89,7 @@
         });
     }
 
-    function syncStatusesForPosts(postIds) {
+    function syncStatusesForPosts(postIds, module) {
         var ids = Array.isArray(postIds) ? postIds : [postIds];
         ids = ids.map(function (postId) {
             return parseInt(postId, 10);
@@ -112,7 +102,7 @@
         }
 
         return Promise.all(ids.map(function (postId) {
-            return ensurePostStatus(postId);
+            return ensurePostStatus(postId, module);
         })).then(function () {
             return null;
         });
@@ -122,14 +112,14 @@
         return String(name || '').trim().toLowerCase();
     }
 
-    function findListByName(name) {
+    function findListByName(name, module) {
         var needle = normalizeListName(name);
         if (!needle || !Array.isArray(state.lists)) {
             return null;
         }
 
         return state.lists.find(function (list) {
-            return normalizeListName(list.name) === needle;
+            return list.module === module && normalizeListName(list.name) === needle;
         }) || null;
     }
 
@@ -152,7 +142,7 @@
         }
 
         var targetListName = btn.getAttribute('data-target-list-name') || '';
-        var list = findListByName(targetListName);
+        var list = findListByName(targetListName, btn.dataset.module);
         return list && list.id ? list.id : '';
     }
 
@@ -191,9 +181,12 @@
         }, 380);
     }
 
-    function syncHeartButtons(postId) {
-        var status = state.postStatus[String(postId)] || { is_favorited: false };
+    function syncHeartButtons(postId, module) {
+        var status = state.postStatus[module + '/' + postId] || { is_favorited: false };
         document.querySelectorAll('.koopo-favorite-heart[data-post-id="' + postId + '"]').forEach(function (btn) {
+            if (btn.dataset.module !== module) {
+                return;
+            }
             var active = isButtonActive(btn, status);
             var wasActive = btn.getAttribute('data-is-favorited') === '1';
             var hydrated = btn.getAttribute('data-favorite-hydrated') === '1';
@@ -220,12 +213,22 @@
                 '<button type="button" class="koopo-favorites-picker__close" data-action="close" aria-label="' + escapeHtml(cfg.i18n.cancelButton) + '">×</button>' +
                 '<h3>' + escapeHtml(cfg.i18n.pickerTitle) + '</h3>' +
                 '<div class="koopo-favorites-picker__lists" data-role="picker-lists"></div>' +
-                '<div class="koopo-favorites-picker__create">' +
-                    '<input type="text" data-role="new-list-name" placeholder="' + escapeHtml(cfg.i18n.createListPlaceholder) + '" />' +
-                    '<button type="button" class="button" data-action="create-list">' + escapeHtml(cfg.i18n.createListButton) + '</button>' +
+                '<div class="koopo-favorites-picker__new-list">' +
+                    '<button type="button" class="button koopo-favorites-picker__plus" data-action="expand-create" aria-controls="koopo-favorites-create-form" aria-expanded="false" aria-label="' + escapeHtml(cfg.i18n.newList) + '">' +
+                        '<span aria-hidden="true">+</span>' +
+                    '</button>' +
+                    '<form id="koopo-favorites-create-form" class="koopo-favorites-picker__create" hidden>' +
+                        '<input type="text" name="name" maxlength="100" required aria-label="' + escapeHtml(cfg.i18n.createListPlaceholder) + '" placeholder="' + escapeHtml(cfg.i18n.createListPlaceholder) + '" />' +
+                        '<button type="submit" class="button">' + escapeHtml(cfg.i18n.createListButton) + '</button>' +
+                    '</form>' +
                 '</div>' +
             '</div>';
         document.body.appendChild(picker);
+
+        var form = picker.querySelector('form');
+        var input = form.elements.name;
+        var submit = form.querySelector('button[type="submit"]');
+        var plus = picker.querySelector('[data-action="expand-create"]');
 
         picker.addEventListener('click', function (e) {
             var actionTarget = e.target.closest('[data-action]');
@@ -236,45 +239,46 @@
             var action = actionTarget.getAttribute('data-action');
             if ('close' === action) {
                 closePicker();
+            } else if ('expand-create' === action) {
+                plus.setAttribute('aria-expanded', 'true');
+                plus.hidden = true;
+                form.hidden = false;
+                input.focus();
+            }
+        });
+
+        form.addEventListener('submit', function (e) {
+            e.preventDefault();
+            var name = input.value.trim();
+            if (!name || submit.disabled) {
                 return;
             }
 
-            if ('create-list' === action) {
-                var input = picker.querySelector('[data-role="new-list-name"]');
-                var name = input ? input.value.trim() : '';
-                if (!name) {
-                    return;
-                }
-
-                api('/lists', {
+            var postId = Number(picker.dataset.postId);
+            var module = picker.dataset.module;
+            submit.disabled = true;
+            api('/lists', {
+                method: 'POST',
+                body: { name: name, module: module }
+            }).then(function (list) {
+                return api('/lists/' + encodeURIComponent(list.id) + '/items', {
                     method: 'POST',
-                    body: { name: name }
-                }).then(function (list) {
-                    var postId = parseInt(picker.dataset.postId || '0', 10);
-                    input.value = '';
-                    if (!postId || !list || !list.id) {
-                        return ensureLists();
-                    }
-                    return api('/lists/' + encodeURIComponent(list.id) + '/items', {
-                        method: 'POST',
-                        body: { post_id: postId }
-                    }).then(function () {
-                        return ensureLists();
-                    });
-                }).then(function () {
-                    var currentPostId = parseInt(picker.dataset.postId || '0', 10);
-                    if (currentPostId) {
-                        return ensurePostStatus(currentPostId);
-                    }
-                    return null;
-                }).then(function () {
-                    renderPickerLists();
-                    refreshAllDashboards();
-                }).catch(function (err) {
-                    window.alert(err.message || cfg.i18n.error);
+                    body: { post_id: postId }
                 });
-                return;
-            }
+            }).then(function () {
+                return Promise.all([ensureLists(), ensurePostStatus(postId, module)]);
+            }).then(function () {
+                if (!picker.hidden && Number(picker.dataset.postId) === postId && picker.dataset.module === module) {
+                    resetPickerCreate(picker);
+                    plus.focus();
+                    renderPickerLists();
+                }
+                refreshAllDashboards();
+            }).catch(function (err) {
+                window.alert(err.message || cfg.i18n.error);
+            }).finally(function () {
+                submit.disabled = false;
+            });
         });
 
         picker.addEventListener('change', function (e) {
@@ -288,7 +292,16 @@
         return picker;
     }
 
-    function openPicker(postId) {
+    function resetPickerCreate(picker) {
+        var form = picker.querySelector('form');
+        var plus = picker.querySelector('[data-action="expand-create"]');
+        form.reset();
+        form.hidden = true;
+        plus.setAttribute('aria-expanded', 'false');
+        plus.hidden = false;
+    }
+
+    function openPicker(postId, module) {
         if (!ensureLoggedIn()) {
             return;
         }
@@ -298,9 +311,11 @@
             return;
         }
 
-        Promise.all([ensureLists(), ensurePostStatus(postId)]).then(function (result) {
+        Promise.all([ensureLists(), ensurePostStatus(postId, module)]).then(function (result) {
             var picker = getOrCreatePicker();
             picker.dataset.postId = String(postId);
+            picker.dataset.module = module;
+            resetPickerCreate(picker);
             picker.hidden = false;
             renderPickerLists();
         }).catch(function (err) {
@@ -324,7 +339,7 @@
 
             if (!targetListName) {
                 var defaultList = (lists || []).find(function (list) {
-                    return !!list.is_default;
+                    return list.module === btn.dataset.module && !!list.is_default;
                 });
                 if (defaultList) {
                     btn.setAttribute('data-target-list-id', defaultList.id);
@@ -334,7 +349,7 @@
                 throw new Error(cfg.i18n.error);
             }
 
-            var existing = findListByName(targetListName);
+            var existing = findListByName(targetListName, btn.dataset.module);
             if (existing) {
                 btn.setAttribute('data-target-list-id', existing.id);
                 return existing;
@@ -342,10 +357,10 @@
 
             return api('/lists', {
                 method: 'POST',
-                body: { name: targetListName }
+                body: { name: targetListName, module: btn.dataset.module }
             }).then(function (createdList) {
                 return ensureLists().then(function () {
-                    var resolved = createdList && createdList.id ? createdList : findListByName(targetListName);
+                    var resolved = createdList && createdList.id ? createdList : findListByName(targetListName, btn.dataset.module);
                     if (!resolved || !resolved.id) {
                         throw new Error(cfg.i18n.error);
                     }
@@ -367,6 +382,7 @@
         }
 
         var postId = parseInt(btn.getAttribute('data-post-id'), 10);
+        var module = btn.dataset.module;
         if (!postId) {
             return;
         }
@@ -394,9 +410,9 @@
                 body: { post_id: postId }
             });
         }).then(function () {
-            return Promise.all([ensureLists(), ensurePostStatus(postId)]);
+            return Promise.all([ensureLists(), ensurePostStatus(postId, module)]);
         }).then(function () {
-            syncHeartButtons(postId);
+            syncHeartButtons(postId, module);
             refreshAllDashboards();
         }).catch(function (err) {
             setButtonVisualState(btn, wasActive);
@@ -492,8 +508,9 @@
         var select = modal.querySelector('[data-role="transfer-existing-list"]');
         var newListInput = modal.querySelector('[data-role="transfer-new-list-name"]');
         var submit = modal.querySelector('[data-role="transfer-submit"]');
+        var source = (state.lists || []).find(function (list) { return list.id === context.sourceListId; });
         var availableLists = (state.lists || []).filter(function (list) {
-            return !context.sourceListId || list.id !== context.sourceListId;
+            return source && list.module === source.module && list.id !== source.id;
         });
 
         title.textContent = 'move' === context.operation
@@ -545,7 +562,7 @@
             }
         }).then(function () {
             closeTransferModal();
-            return Promise.all([ensureLists(), syncStatusesForPosts(context.postIds)]);
+            return Promise.all([ensureLists(), syncStatusesForPosts(context.postIds, context.module)]);
         }).then(function () {
             refreshAllDashboards();
         }).catch(function (err) {
@@ -559,17 +576,19 @@
         var picker = getOrCreatePicker();
         var listWrap = picker.querySelector('[data-role="picker-lists"]');
         var postId = parseInt(picker.dataset.postId || '0', 10);
+        var module = picker.dataset.module;
         var selected = [];
-        if (postId && state.postStatus[String(postId)] && Array.isArray(state.postStatus[String(postId)].list_ids)) {
-            selected = state.postStatus[String(postId)].list_ids;
+        if (postId && state.postStatus[module + '/' + postId] && Array.isArray(state.postStatus[module + '/' + postId].list_ids)) {
+            selected = state.postStatus[module + '/' + postId].list_ids;
         }
 
-        if (!state.lists || !state.lists.length) {
+        var lists = (state.lists || []).filter(function (list) { return list.module === module; });
+        if (!lists.length) {
             listWrap.innerHTML = '<p class="koopo-favorites-empty">' + escapeHtml(cfg.i18n.noLists) + '</p>';
             return;
         }
 
-        listWrap.innerHTML = state.lists.map(function (list) {
+        listWrap.innerHTML = lists.map(function (list) {
             var checked = selected.indexOf(list.id) !== -1 ? ' checked' : '';
             return '' +
                 '<label class="koopo-favorites-picker__list">' +
@@ -582,6 +601,7 @@
     function handleToggleList(toggle) {
         var picker = getOrCreatePicker();
         var postId = parseInt(picker.dataset.postId || '0', 10);
+        var module = picker.dataset.module;
         var listId = toggle.value;
         if (!postId || !listId) {
             return;
@@ -594,7 +614,7 @@
             : api('/lists/' + encodeURIComponent(listId) + '/items/' + postId, { method: 'DELETE' });
 
         request.then(function () {
-            return Promise.all([ensureLists(), ensurePostStatus(postId)]);
+            return Promise.all([ensureLists(), ensurePostStatus(postId, module)]);
         }).then(function () {
             renderPickerLists();
             refreshAllDashboards();
@@ -685,6 +705,38 @@
             '</div>';
     }
 
+    function renderActivityPreview(item, listId, options) {
+        var preview = item.preview || {};
+        var url = escapeHtml(item.url || '#');
+        var media = Array.isArray(preview.media) ? preview.media : [];
+        var sharedBy = preview.shared_by ? cfg.i18n.activitySharedBy.replace('%s', function () {
+            return preview.shared_by;
+        }) : '';
+        var gallery = media.length ? '<a class="koopo-favorites-activity__gallery" href="' + url + '" aria-label="' +
+            escapeHtml(cfg.i18n.viewActivityPost) + '">' + media.map(function (entry) {
+                return '<span class="koopo-favorites-activity__media">' +
+                    (entry.url ? '<img src="' + escapeHtml(entry.url) + '" alt="" loading="lazy" decoding="async" />' : '') +
+                    (entry.kind === 'video' ? '<span class="koopo-favorites-activity__video">' + escapeHtml(cfg.i18n.activityVideo) + '</span>' : '') +
+                    '</span>';
+            }).join('') + '</a>' : '';
+
+        return '<article class="koopo-favorites-activity">' +
+            '<div class="koopo-favorites-activity__byline">' +
+                '<span>' + escapeHtml(sharedBy || preview.author || item.title) + '</span>' +
+                renderItemSelection(listId, item, options) +
+            '</div>' +
+            (preview.caption ? '<p class="koopo-favorites-activity__caption">' + escapeHtml(preview.caption) + '</p>' : '') +
+            '<div class="koopo-favorites-activity__body">' +
+                (sharedBy || preview.link_domain ? '<div class="koopo-favorites-activity__source">' + escapeHtml(item.title) + '</div>' : '') +
+                (preview.excerpt ? '<p>' + escapeHtml(preview.excerpt) + '</p>' : '') +
+                gallery +
+                (preview.link_domain ? '<span class="koopo-favorites-activity__domain">' + escapeHtml(preview.link_domain) + '</span>' : '') +
+            '</div>' +
+            '<a class="koopo-favorites-activity__link" href="' + url + '">' + escapeHtml(cfg.i18n.viewActivityPost) + '</a>' +
+            renderItemActions(listId, item, options) +
+        '</article>';
+    }
+
     function renderGroupedItems(items, options) {
         var groups = groupItemsByPostType(items);
         var listId = options && options.listId ? options.listId : '';
@@ -694,6 +746,12 @@
         }
 
         return groups.map(function (group) {
+            if (group.key === 'activity') {
+                return '<div class="koopo-favorites-group__items">' + group.items.map(function (item) {
+                    return renderActivityPreview(item, listId, options);
+                }).join('') + '</div>';
+            }
+
             return '' +
                 '<section class="koopo-favorites-group">' +
                     '<header class="koopo-favorites-group__header">' +
@@ -824,9 +882,15 @@
             return;
         }
 
+        var source = (state.lists || []).find(function (list) { return list.id === listId; });
+        if (!source) {
+            return;
+        }
+
         openTransferModal({
             operation: mode,
             sourceListId: listId,
+            module: source.module,
             postIds: postIds,
             summary: buildSelectionSummary(count)
         });
@@ -836,16 +900,58 @@
         var listWrap = app.querySelector('[data-role="lists"]');
         var form = app.querySelector('[data-role="create-list-form"]');
 
-        function refresh() {
-            ensureLists().then(function (lists) {
-                if (!lists.length) {
-                    listWrap.innerHTML = '<p class="koopo-favorites-empty">' + escapeHtml(cfg.i18n.noLists) + '</p>';
+        var tabs = Array.from(app.querySelectorAll('[data-action="module"]'));
+        var status = app.querySelector('[data-role="status"]');
+        var module = tabs.length ? tabs[0].dataset.module : '';
+        var selectedList = '';
+        var refreshId = 0;
+
+        function refresh(focusSelector) {
+            var requestId = ++refreshId;
+            tabs.forEach(function (tab) {
+                tab.setAttribute('aria-pressed', String(tab.dataset.module === module));
+            });
+            form.hidden = !!selectedList || !module;
+            status.textContent = cfg.i18n.loading;
+            if (!module) {
+                status.textContent = '';
+                listWrap.textContent = cfg.i18n.modulesDisabled;
+                return;
+            }
+
+            var request = selectedList
+                ? api('/lists/' + encodeURIComponent(selectedList))
+                : ensureLists();
+            return request.then(function (data) {
+                if (requestId !== refreshId) {
                     return;
                 }
-                listWrap.innerHTML = lists.map(renderListCard).join('');
-                updateAllListSelectionStates(listWrap);
+                if (selectedList) {
+                    listWrap.innerHTML = '<button type="button" class="koopo-favorites-back" data-action="back-lists">← ' +
+                        escapeHtml(cfg.i18n.backToLists) + '</button>' + renderListCard(data);
+                    updateAllListSelectionStates(listWrap);
+                } else {
+                    var lists = data.filter(function (list) { return list.module === module; });
+                    listWrap.innerHTML = lists.length ? lists.map(function (list) {
+                        return '<button type="button" class="koopo-favorites-list-row" data-action="open-list" data-list-id="' +
+                            escapeHtml(list.id) + '"><strong>' + escapeHtml(list.name) + '</strong><span>' +
+                            Number(list.items_count || 0) + '</span><span aria-hidden="true">›</span></button>';
+                    }).join('') : '<p class="koopo-favorites-empty">' + escapeHtml(cfg.i18n.noLists) + '</p>';
+                }
+                status.textContent = '';
+                var focus = focusSelector && listWrap.querySelector(focusSelector);
+                if (focus) {
+                    focus.focus();
+                }
             }).catch(function (err) {
-                listWrap.innerHTML = '<p class="koopo-favorites-empty">' + escapeHtml(err.message || cfg.i18n.error) + '</p>';
+                if (requestId === refreshId) {
+                    status.textContent = err.message || cfg.i18n.error;
+                    listWrap.innerHTML = '<p class="koopo-favorites-empty">' + escapeHtml(status.textContent) + '</p>';
+                    if (selectedList) {
+                        selectedList = '';
+                        form.hidden = false;
+                    }
+                }
             });
         }
 
@@ -861,7 +967,7 @@
 
             api('/lists', {
                 method: 'POST',
-                body: { name: name }
+                body: { name: name, module: module }
             }).then(function () {
                 input.value = '';
                 refresh();
@@ -904,11 +1010,33 @@
             var listId = btn.getAttribute('data-list-id');
             var postId = btn.getAttribute('data-post-id');
 
+            if ('module' === action) {
+                module = btn.dataset.module;
+                selectedList = '';
+                listWrap.textContent = '';
+                refresh();
+                return;
+            }
+
+            if ('open-list' === action) {
+                selectedList = listId;
+                refresh('[data-action="back-lists"]');
+                return;
+            }
+
+            if ('back-lists' === action) {
+                var previousList = selectedList;
+                selectedList = '';
+                refresh('[data-list-id="' + CSS.escape(previousList) + '"]');
+                return;
+            }
+
             if ('delete-list' === action) {
                 if (!window.confirm(cfg.i18n.deleteListConfirm)) {
                     return;
                 }
                 api('/lists/' + encodeURIComponent(listId), { method: 'DELETE' }).then(function () {
+                    selectedList = '';
                     refresh();
                 }).catch(function (err) {
                     window.alert(err.message || cfg.i18n.error);
@@ -939,7 +1067,7 @@
                 api('/lists/' + encodeURIComponent(listId) + '/items/' + Number(postId), { method: 'DELETE' }).then(function () {
                     refresh();
                     if (postId) {
-                        ensurePostStatus(postId);
+                        ensurePostStatus(postId, module);
                     }
                 }).catch(function (err) {
                     window.alert(err.message || cfg.i18n.error);
@@ -978,7 +1106,7 @@
                             operation: 'remove'
                         }
                     }).then(function () {
-                        return Promise.all([ensureLists(), syncStatusesForPosts(selectedIds)]);
+                        return Promise.all([ensureLists(), syncStatusesForPosts(selectedIds, module)]);
                     }).then(function () {
                         refreshAllDashboards();
                     }).catch(function (err) {
@@ -1081,42 +1209,51 @@
     }
 
     function initHearts() {
-        var hearts = document.querySelectorAll('.koopo-favorite-heart[data-post-id]');
-        if (!hearts.length) {
-            return;
-        }
+        var hydrated = new Set();
+        var pending = new Set();
 
-        var postIds = [];
-        var seenPostIds = {};
-        var needsLists = false;
-
-        hearts.forEach(function (btn) {
-            var postId = parseInt(btn.getAttribute('data-post-id'), 10);
-            if ('direct' === getButtonBehavior(btn)) {
-                needsLists = true;
+        function hydrate() {
+            var hearts = Array.from(document.querySelectorAll('.koopo-favorite-heart[data-post-id]:not([data-favorite-hydrated])'));
+            if (!cfg.isLoggedIn || !hearts.length) {
+                return;
             }
-
-            if (cfg.isLoggedIn && postId && !seenPostIds[postId]) {
-                seenPostIds[postId] = true;
-                postIds.push(postId);
-            }
-        });
-
-        if (cfg.isLoggedIn && postIds.length) {
-            var preload = postIds.map(function (postId) {
-                return ensurePostStatus(postId);
-            });
-
-            if (needsLists) {
-                preload.unshift(ensureLists());
-            }
-
-            Promise.all(preload).then(function () {
-                postIds.forEach(function (postId) {
-                    syncHeartButtons(postId);
+            var ready = hearts.some(function (btn) { return getButtonBehavior(btn) === 'direct'; })
+                ? ensureLists() : Promise.resolve();
+            ready.then(function () {
+                hearts.forEach(function (btn) {
+                    var module = btn.dataset.module;
+                    var id = Number(btn.dataset.postId);
+                    var key = module + '/' + id;
+                    if (hydrated.has(key)) {
+                        syncHeartButtons(id, module);
+                    } else if (!pending.has(key)) {
+                        pending.add(key);
+                        ensurePostStatus(id, module).then(function () {
+                            hydrated.add(key);
+                        }).catch(function () {}).finally(function () {
+                            pending.delete(key);
+                        });
+                    }
                 });
             }).catch(function () {});
         }
+
+        hydrate();
+        var scheduled = false;
+        new MutationObserver(function (records) {
+            var addedHeart = records.some(function (record) {
+                return Array.from(record.addedNodes).some(function (node) {
+                    return node.nodeType === 1 && (node.matches('.koopo-favorite-heart') || node.querySelector('.koopo-favorite-heart'));
+                });
+            });
+            if (addedHeart && !scheduled) {
+                scheduled = true;
+                window.requestAnimationFrame(function () {
+                    scheduled = false;
+                    hydrate();
+                });
+            }
+        }).observe(document.body, { childList: true, subtree: true });
 
         document.addEventListener('click', function (e) {
             var btn = e.target.closest('.koopo-favorite-heart[data-post-id]');
@@ -1130,7 +1267,7 @@
                 return;
             }
 
-            openPicker(parseInt(btn.getAttribute('data-post-id'), 10));
+            openPicker(parseInt(btn.getAttribute('data-post-id'), 10), btn.dataset.module);
         });
 
         document.addEventListener('keydown', function (e) {
@@ -1149,7 +1286,7 @@
                 return;
             }
 
-            openPicker(parseInt(btn.getAttribute('data-post-id'), 10));
+            openPicker(parseInt(btn.getAttribute('data-post-id'), 10), btn.dataset.module);
         });
     }
 

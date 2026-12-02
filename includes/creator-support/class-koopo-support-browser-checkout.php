@@ -17,6 +17,7 @@ class Koopo_Support_Browser_Checkout {
     public function routes() {
         $base = '/creator-support/browser';
         register_rest_route( 'koopo/v1', $base, array( 'methods' => 'POST', 'permission_callback' => 'is_user_logged_in', 'callback' => array( $this, 'create' ) ) );
+        register_rest_route( 'koopo/v1', $base . '/cancel-request', array( 'methods' => 'POST', 'permission_callback' => 'is_user_logged_in', 'callback' => array( $this, 'app_cancel' ) ) );
         register_rest_route( 'koopo/v1', $base . '/exchange', array( 'methods' => 'POST', 'permission_callback' => '__return_true', 'callback' => array( $this, 'exchange' ) ) );
         register_rest_route( 'koopo/v1', $base . '/session', array( 'methods' => 'GET', 'permission_callback' => '__return_true', 'callback' => array( $this, 'status' ) ) );
         register_rest_route( 'koopo/v1', $base . '/confirm', array( 'methods' => 'POST', 'permission_callback' => '__return_true', 'callback' => array( $this, 'confirm' ) ) );
@@ -100,6 +101,7 @@ class Koopo_Support_Browser_Checkout {
             return $payload;
         } finally { wp_set_current_user( $previous_user ); }
     }
+    public function app_cancel( WP_REST_Request $request ) { return $this->response( $this->checkout->cancel_request( $request ) ); }
     public function app_status( WP_REST_Request $request ) {
         // Existing controller enforces both ownership and the support-order marker.
         return $this->response( $this->checkout->confirm( $request ) );

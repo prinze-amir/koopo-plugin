@@ -492,14 +492,43 @@
     accent-color: #000000;
 }
 
-.koopo-favorites-picker__create {
+.koopo-favorites-picker__new-list {
     margin-top: 12px;
-    display: flex;
+}
+
+.koopo-favorites-picker__new-list [hidden] {
+    display: none !important;
+}
+
+.koopo-favorites-picker__plus {
+    display: grid;
+    place-items: center;
+    margin-inline-start: auto;
+    width: 44px;
+    height: 44px;
+    font-size: 24px;
+    line-height: 1;
+}
+
+.koopo-favorites-picker__create {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: 8px;
 }
 
 .koopo-favorites-picker__create input {
-    flex: 1;
+    min-width: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .koopo-favorites-picker__create:not([hidden]) {
+        animation: koopo-favorites-create-in 180ms ease-out both;
+    }
+}
+
+@keyframes koopo-favorites-create-in {
+    from { opacity: 0; transform: translateY(-4px); }
+    to { opacity: 1; transform: translateY(0); }
 }
 
 .koopo-favorites-transfer[hidden] {
@@ -675,4 +704,218 @@
     .koopo-favorites-transfer__panel {
         margin-top: 12vh;
     }
+}
+
+.koopo-favorites-app[data-view="dashboard"] {
+    --kfav-bg: var(--bb-content-background-color, #fff);
+    --kfav-border: var(--bb-content-border-color, #dedbd4);
+    --kfav-text: var(--bb-headings-color, #24211c);
+    --kfav-muted: var(--bb-alternate-text-color, #686159);
+    --kfav-blue: var(--bb-primary-color, #9a6900);
+    background: var(--kfav-bg);
+    border: 0;
+    border-radius: 0;
+    padding: clamp(16px, 3vw, 32px);
+}
+
+.koopo-favorites-app[data-view="dashboard"] [hidden] {
+    display: none !important;
+}
+
+.koopo-favorites-app[data-view="dashboard"] .koopo-favorites-header h2 {
+    font-size: clamp(26px, 4vw, 36px);
+}
+
+.koopo-favorites-app[data-view="dashboard"] .koopo-favorites-header h2,
+.koopo-favorites-modules button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.koopo-favorites-heading-icon,
+.koopo-favorites-tab-icon {
+    display: inline-flex;
+    flex: none;
+    width: 1em;
+    height: 1em;
+}
+
+.koopo-favorites-heading-icon {
+    color: #ffba12;
+}
+
+.koopo-favorites-heading-icon svg,
+.koopo-favorites-tab-icon svg {
+    width: 100%;
+    height: 100%;
+}
+
+.koopo-favorites-modules {
+    display: flex;
+    gap: clamp(12px, 3vw, 28px);
+    overflow-x: auto;
+    border-bottom: 1px solid var(--kfav-border);
+}
+
+.koopo-favorites-modules button,
+.koopo-favorites-app .koopo-favorites-back,
+.koopo-favorites-app .koopo-favorites-list-row {
+    color: inherit;
+    background: transparent;
+    box-shadow: none;
+    border: 0;
+    border-radius: 0;
+    font: inherit;
+    min-height: 44px;
+    cursor: pointer;
+}
+
+.koopo-favorites-modules button {
+    flex: none;
+    padding: 8px 2px;
+    border-bottom: 3px solid transparent;
+    color: var(--kfav-muted);
+}
+
+.koopo-favorites-modules button[aria-pressed="true"] {
+    border-bottom-color: #ffba12;
+    color: var(--kfav-text);
+    font-weight: 700;
+}
+
+.koopo-favorites-app[data-view="dashboard"] .koopo-favorites-lists {
+    display: block;
+}
+
+.koopo-favorites-app .koopo-favorites-list-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    padding: 14px 6px;
+    border-bottom: 1px solid var(--kfav-border);
+    text-align: start;
+    transition: background-color 150ms ease;
+}
+
+.koopo-favorites-list-row strong {
+    overflow-wrap: anywhere;
+}
+
+.koopo-favorites-list-row span {
+    color: var(--kfav-muted);
+}
+
+.koopo-favorites-app .koopo-favorites-list-row:hover {
+    background-color: color-mix(in srgb, #ffba12 10%, var(--kfav-bg));
+}
+
+.koopo-favorites-app .koopo-favorites-back {
+    padding: 4px 0;
+    margin-bottom: 12px;
+}
+
+.koopo-favorites-app[data-view="dashboard"] .koopo-favorites-list {
+    padding: 16px 0 0;
+    border: 0;
+    border-top: 1px solid var(--kfav-border);
+    border-radius: 0;
+    background: var(--kfav-bg);
+}
+
+.koopo-favorites-app[data-view="dashboard"] .koopo-favorites-list__header h3 {
+    font-size: clamp(21px, 3vw, 28px);
+}
+
+.koopo-favorites-app[data-view="dashboard"] .koopo-favorites-item-card {
+    background: var(--kfav-bg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .koopo-favorites-app .koopo-favorites-list-row {
+        transition: none;
+    }
+}
+
+.koopo-favorites-activity {
+    padding: clamp(14px, 3vw, 22px) 0;
+    border-bottom: 1px solid var(--kfav-border);
+    overflow-wrap: anywhere;
+}
+
+.koopo-favorites-activity__byline {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.koopo-favorites-activity__caption,
+.koopo-favorites-activity__body p {
+    margin: 6px 0 10px;
+    font-size: 14px;
+    line-height: 1.55;
+}
+
+.koopo-favorites-activity__source {
+    margin-top: 6px;
+    font-weight: 650;
+}
+
+.koopo-favorites-activity__gallery {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 4px;
+    max-width: 640px;
+    margin: 10px 0;
+    overflow: hidden;
+    border-radius: 10px;
+}
+
+.koopo-favorites-activity__media {
+    position: relative;
+    display: block;
+    aspect-ratio: 1;
+    max-height: 290px;
+    background: var(--kfav-border);
+    overflow: hidden;
+}
+
+.koopo-favorites-activity__media:only-child {
+    aspect-ratio: 16 / 9;
+}
+
+.koopo-favorites-activity__media img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.koopo-favorites-activity__video {
+    position: absolute;
+    inset: auto auto 8px 8px;
+    padding: 3px 8px;
+    border-radius: 5px;
+    background: #202020;
+    color: #fff;
+    font-size: 12px;
+}
+
+.koopo-favorites-activity__domain {
+    display: block;
+    margin-bottom: 6px;
+    color: var(--kfav-muted);
+}
+
+.koopo-favorites-activity__link {
+    display: inline-block;
+    margin-top: 4px;
+    font-weight: 650;
+    text-decoration: underline;
 }

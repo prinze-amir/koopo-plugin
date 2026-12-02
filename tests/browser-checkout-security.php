@@ -115,4 +115,21 @@ wp_set_current_user( 999 );
 check( is_wp_error( $native_browser->app_status( request( array( 'id' => 42 ) ) ) ), 'mobile receipt endpoint rejects another customer' );
 wp_set_current_user( 100 );
 check( $native_browser->app_status( request( array( 'id' => 42 ) ) )->data['status'] === 'cancelled', 'mobile receipt endpoint reads only the owned support order' );
+$key = 'cancel-request-fixture-1234';
+$option = 'kcs_session_' . hash( 'sha256', '100:' . $key );
+$result = $cancel->cancel_request( request( array( 'request_key' => $key ) ) );
+check( $result['status'] === 'cancelled' && get_option( $option . '_abandoned' ), 'cancel before order creation records a durable closed request' );
+$options[$option] = array( 'order_id' => 42 );
+$orders[42]->status = 'pending'; $cancel->pi->status = 'requires_payment_method';
+check( $cancel->cancel_request( request( array( 'request_key' => $key ) ) )['status'] === 'cancelled', 'request key cancellation resolves and cancels an owned unpaid order' );
+check( $cancel->cancel_request( request( array( 'request_key' => $key ) ) )['status'] === 'cancelled', 'repeated request cancellation is idempotent' );
+$options[$option . '_lock'] = time();
+check( is_wp_error( $cancel->cancel_request( request( array( 'request_key' => $key ) ) ) ), 'in-flight preparation prevents replacement until cancellation can acquire its lock' );
+unset( $options[$option . '_lock'] );
+$orders[42]->owner = 101;
+check( is_wp_error( $cancel->cancel_request( request( array( 'request_key' => $key ) ) ) ), 'request cancellation enforces order ownership' );
+$orders[42]->owner = 100; $orders[42]->status = 'completed';
+$before = $cancel->cancelled;
+check( ! is_wp_error( $cancel->cancel_request( request( array( 'request_key' => $key ) ) ) ) && $before === $cancel->cancelled, 'paid order is preserved when replacing checkout' );
+
 }

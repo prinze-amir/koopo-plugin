@@ -5,13 +5,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/class-koopo-favorites-service.php';
-require_once __DIR__ . '/class-koopo-favorites-rest.php';
+require_once __DIR__ . '/class-koopo-favorites-ajax.php';
 require_once __DIR__ . '/class-koopo-favorites-admin.php';
 
 class Koopo_Favorites {
     private static $instance = null;
     private $service;
-    private $rest;
+    private $ajax;
     private $admin;
 
     public static function instance() {
@@ -24,10 +24,10 @@ class Koopo_Favorites {
 
     private function __construct() {
         $this->service = new Koopo_Favorites_Service();
-        $this->rest    = new Koopo_Favorites_REST( $this->service );
+        $this->ajax    = new Koopo_Favorites_Ajax( $this->service );
         $this->admin   = new Koopo_Favorites_Admin( $this->service );
 
-        $this->rest->hooks();
+        $this->ajax->hooks();
         $this->admin->hooks();
 
         add_shortcode( 'koopo_favorites', array( $this, 'render_dashboard_shortcode' ) );
@@ -37,6 +37,7 @@ class Koopo_Favorites {
         add_action( 'wp_enqueue_scripts', array( $this, 'enqueue_assets' ) );
         add_filter( 'the_content', array( $this, 'inject_heart_button' ), 18 );
         add_filter( 'template_include', array( $this, 'maybe_use_shared_template' ), 99 );
+        add_action( 'bp_activity_entry_meta', array( $this, 'render_activity_bookmark' ) );
         add_action( 'woocommerce_single_product_summary', array( $this, 'render_product_heart_above_title' ), 4 );
     }
 
@@ -69,12 +70,13 @@ class Koopo_Favorites {
             'koopo-favorites',
             'KoopoFavoritesData',
             array(
-                'restBase'     => esc_url_raw( rest_url( 'koopo/v1/favorites' ) ),
-                'nonce'        => wp_create_nonce( 'wp_rest' ),
+                'ajaxUrl'      => admin_url( 'admin-ajax.php' ),
+                'nonce'        => wp_create_nonce( 'koopo_favorites' ),
                 'isLoggedIn'   => is_user_logged_in(),
                 'loginUrl'     => wp_login_url( $this->get_current_url() ),
                 'currentPostId'=> is_singular() ? (int) get_queried_object_id() : 0,
                 'i18n'         => array(
+                    'newList'               => __( 'New list', 'koopo' ),
                     'createListPlaceholder' => __( 'New list name', 'koopo' ),
                     'createListButton'      => __( 'Create List', 'koopo' ),
                     'deleteListConfirm'     => __( 'Delete this list?', 'koopo' ),
@@ -86,6 +88,9 @@ class Koopo_Favorites {
                     'copySuccess'           => __( 'Share link copied.', 'koopo' ),
                     'loginRequired'         => __( 'Please log in to manage favorites.', 'koopo' ),
                     'noLists'               => __( 'No lists yet. Create your first list below.', 'koopo' ),
+                    'viewActivityPost'      => __( 'View post', 'koopo' ),
+                    'activitySharedBy'     => __( 'Shared by %s', 'koopo' ),
+                    'activityVideo'        => __( 'Video', 'koopo' ),
                     'noItems'               => __( 'No items in this list yet.', 'koopo' ),
                     'selectedLabel'         => __( 'selected', 'koopo' ),
                     'copyItemLabel'         => __( 'Copy', 'koopo' ),
@@ -113,6 +118,9 @@ class Koopo_Favorites {
                     'pickerTitle'           => __( 'Save To Favorites', 'koopo' ),
                     'saveButton'            => __( 'Save', 'koopo' ),
                     'cancelButton'          => __( 'Cancel', 'koopo' ),
+                    'backToLists'          => __( 'Back to lists', 'koopo' ),
+                    'modulesDisabled'      => __( 'No Favorites modules are enabled.', 'koopo' ),
+                    'loading'              => __( 'Loading favorites…', 'koopo' ),
                     'favoritesLabel'        => __( 'Favorites', 'koopo' ),
                 ),
             )
@@ -128,15 +136,31 @@ class Koopo_Favorites {
         ?>
         <section class="koopo-favorites-app" data-view="dashboard">
             <header class="koopo-favorites-header">
-                <h2><?php esc_html_e( 'My Favorites', 'koopo' ); ?></h2>
-                <p><?php esc_html_e( 'Create custom lists, save content, and share your collections.', 'koopo' ); ?></p>
+                <h2>
+                    <span class="koopo-favorites-heading-icon" aria-hidden="true"><?php echo $this->get_icon_markup( 'heart' ); ?></span>
+                    <?php esc_html_e( 'My Favorites', 'koopo' ); ?>
+                </h2>
             </header>
 
+            <nav class="koopo-favorites-modules" aria-label="<?php esc_attr_e( 'Favorites modules', 'koopo' ); ?>">
+                <?php foreach ( $this->service->get_modules() as $module => $label ) :
+                    if ( $this->service->is_post_type_enabled( Koopo_Favorites_Store::MODULES[ $module ] ) ) :
+                        $tab_label = 'activity' === $module ? __( 'Activity Post', 'koopo' ) : $label;
+                        ?>
+                        <button type="button" data-action="module" data-module="<?php echo esc_attr( $module ); ?>" aria-pressed="false">
+                            <span class="koopo-favorites-tab-icon" aria-hidden="true"><?php echo $this->get_icon_markup( $module ); ?></span>
+                            <?php echo esc_html( $tab_label ); ?>
+                        </button>
+                        <?php
+                    endif;
+                endforeach; ?>
+            </nav>
             <form class="koopo-favorites-create-list" data-role="create-list-form">
-                <input type="text" name="name" maxlength="100" placeholder="<?php echo esc_attr__( 'Create a new list...', 'koopo' ); ?>" required />
+                <input type="text" name="name" maxlength="100" aria-label="<?php esc_attr_e( 'New list name', 'koopo' ); ?>" placeholder="<?php echo esc_attr__( 'Create a new list...', 'koopo' ); ?>" required />
                 <button type="submit" class="button"><?php esc_html_e( 'Create List', 'koopo' ); ?></button>
             </form>
 
+            <div role="status" class="screen-reader-text" data-role="status"></div>
             <div class="koopo-favorites-lists" data-role="lists"></div>
         </section>
         <?php
@@ -191,6 +215,7 @@ class Koopo_Favorites {
         $atts = shortcode_atts(
             array(
                 'post_id'         => 0,
+                'module'          => '',
                 'label'           => '',
                 'class'           => '',
                 'disable_modal'   => '',
@@ -206,11 +231,13 @@ class Koopo_Favorites {
         );
 
         $post_id = absint( $atts['post_id'] );
-        if ( ! $post_id ) {
+        $module = sanitize_key( $atts['module'] );
+        if ( ! $post_id && 'activity' !== $module ) {
             $post_id = get_the_ID() ? absint( get_the_ID() ) : 0;
         }
 
-        if ( ! $post_id || ! $this->service->is_post_favoritable( $post_id ) ) {
+        $module = $module ?: $this->service->module_for_post( $post_id );
+        if ( ! $post_id || ! $module || ! $this->service->is_post_favoritable( $post_id, $module ) ) {
             return '';
         }
 
@@ -242,6 +269,7 @@ class Koopo_Favorites {
             tabindex="0"
             class="koopo-favorite-heart koopo-favorite-heart--<?php echo esc_attr( $icon ); ?> <?php echo esc_attr( $extra_class ); ?>"
             data-post-id="<?php echo esc_attr( $post_id ); ?>"
+            data-module="<?php echo esc_attr( $module ); ?>"
             data-icon="<?php echo esc_attr( $icon ); ?>"
             data-behavior="<?php echo esc_attr( $behavior ); ?>"
             <?php if ( $disable_modal && '' === $target_list_name ) : ?>
@@ -319,12 +347,28 @@ class Koopo_Favorites {
         echo '</div>';
     }
 
+    public function render_activity_bookmark() {
+        if ( $this->service->is_auto_display_enabled() && function_exists( 'bp_get_activity_id' ) ) {
+            echo $this->render_favorite_button_shortcode( array(
+                'post_id' => bp_get_activity_id(),
+                'module'  => 'activity',
+                'icon'    => 'bookmark',
+                'label'   => __( 'Save to an activity list', 'koopo' ),
+            ) );
+        }
+    }
+
     private function should_enqueue_assets() {
         if ( is_admin() ) {
             return false;
         }
 
-        if ( is_singular( $this->service->get_enabled_post_types() ) ) {
+        if ( $this->service->is_post_type_enabled( 'activity' ) && function_exists( 'is_buddypress' ) && is_buddypress() ) {
+            return true;
+        }
+
+        $post_types = array_intersect( array( 'post', 'product' ), $this->service->get_enabled_post_types() );
+        if ( $post_types && is_singular( $post_types ) ) {
             return true;
         }
 
@@ -362,6 +406,15 @@ class Koopo_Favorites {
     }
 
     private function get_icon_markup( $icon ) {
+        $outline_paths = array(
+            'blog'     => 'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6',
+            'commerce' => 'M5 8h14l1 13H4zM9 9V6a3 3 0 0 1 6 0v3',
+            'activity' => 'M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2zM7 9h10M7 12h6',
+        );
+        if ( isset( $outline_paths[ $icon ] ) ) {
+            return '<svg viewBox="0 0 24 24" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="' . $outline_paths[ $icon ] . '"/></svg>';
+        }
+
         if ( 'bookmark' === $icon ) {
             return '<svg viewBox="0 0 24 24" focusable="false"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1Z" fill="currentColor"/></svg>';
         }

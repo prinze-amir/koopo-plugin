@@ -100,6 +100,7 @@ class Koopo_Influencer_Square_Admin {
         ?>
         <div class="wrap koopo-is-admin">
             <h1><?php esc_html_e( 'Influencer Square', 'koopo' ); ?></h1>
+            <?php Koopo_Influencer_Square_Revenue::render_admin(); ?>
             <p><?php esc_html_e( 'Track qualified article growth, engagement, and payout estimates for creators.', 'koopo' ); ?></p>
 
             <style>
@@ -137,7 +138,7 @@ class Koopo_Influencer_Square_Admin {
                             </td>
                         </tr>
                         <tr>
-                            <th scope="row"><label for="koopo_is_ad_rpm"><?php esc_html_e( 'Ad Revenue RPM (per 1000 views)', 'koopo' ); ?></label></th>
+                            <th scope="row"><label for="koopo_is_ad_rpm"><?php esc_html_e( 'Forecast RPM per 1,000 article views (not a payout rate)', 'koopo' ); ?></label></th>
                             <td>
                                 <input type="number" step="0.01" min="0" id="koopo_is_ad_rpm" name="<?php echo esc_attr( Koopo_Influencer_Square_Analytics::OPTION_AD_RPM ); ?>" value="<?php echo esc_attr( $this->analytics->get_ad_rpm() ); ?>" />
                             </td>
@@ -151,7 +152,7 @@ class Koopo_Influencer_Square_Admin {
                     </table>
                     <?php submit_button( __( 'Save Revenue Settings', 'koopo' ) ); ?>
                 </form>
-                <p class="koopo-is-note"><?php esc_html_e( 'Revenue and payout are estimated from qualified views: one payout-eligible view per viewer, per article, per day, using logged-in identities or signed first-party visitor IDs. You can later replace this with real ad network revenue.', 'koopo' ); ?></p>
+                <p class="koopo-is-note"><?php esc_html_e( 'Revenue and payout are estimated from qualified views: one payout-eligible view per viewer, per article, per day, using logged-in identities or signed first-party visitor IDs. These forecasts are not payable. Use monthly ad revenue statements above for evidence-backed earnings.', 'koopo' ); ?></p>
             </div>
 
             <div class="koopo-is-panel">

@@ -1,0 +1,115 @@
+.koopo-editor-open { overflow: hidden; }
+
+.koopo-editor-dialog {
+    width: min(680px, calc(100% - 28px));
+    max-width: none;
+    max-height: 90dvh;
+    padding: 0;
+    border: 0;
+    border-radius: 20px;
+    background: #fff;
+    color: var(--bb-body-text-color, #262626);
+    box-shadow: 0 22px 80px #1c010147;
+}
+
+.koopo-editor-dialog[open] { animation: koopo-editor-in 170ms ease-out; }
+.koopo-editor-dialog::backdrop { background: #150d0db3; }
+@keyframes koopo-editor-in { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { .koopo-editor-dialog[open] { animation: none; } }
+
+.koopo-editor-page { margin: 0; padding: 24px 12px; background: var(--bb-body-background-color, #fafbfd); }
+.koopo-editor-page .koopo-editor { max-width: 680px; margin: auto; background: #fff; border-radius: 20px; }
+
+.koopo-editor, .koopo-editor-loading {
+    font: 15px/1.45 system-ui, sans-serif;
+    color: var(--bb-body-text-color, #262626);
+    --koopo-editor-accent: var(--bb-primary-color, #222);
+    --koopo-editor-line: #e6e3df;
+}
+
+.koopo-editor [hidden] { display: none !important; }
+.koopo-editor-loading { padding: 24px; }
+.koopo-editor form { margin: 0; }
+.koopo-editor-header, .koopo-editor-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 20px 28px; }
+.koopo-editor-header { background: var(--bb-body-background-color, #fafbfd); border-radius: 20px 20px 0 0; }
+.koopo-editor h2, .koopo-editor h3 { color: var(--bb-body-text-color, #262626); font-family: inherit; font-weight: 700; letter-spacing: -.02em; margin: 0; }
+.koopo-editor h2 { font-size: clamp(20px, 4vw, 28px); line-height: 1.15; }
+.koopo-editor h3 { font-size: 20px; line-height: 1.3; }
+.koopo-editor p { margin: 0 0 14px; }
+.koopo-editor p.koopo-editor-place { margin: 0 0 6px; font-size: 13px; color: #57534e; font-weight: 650; }
+.koopo-editor-tabs { display: flex; gap: 4px; padding: 0 24px; border-bottom: 1px solid var(--koopo-editor-line); }
+.koopo-editor-tabs button, .koopo-editor-close, .koopo-editor-primary, .koopo-editor-secondary {
+    cursor: pointer;
+    font: inherit;
+    font-weight: 650;
+    letter-spacing: normal;
+    text-transform: none;
+    min-height: 44px;
+}
+.koopo-editor-tabs button { color: #48413b; background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 0 12px; }
+.koopo-editor-tabs button[aria-pressed=true] { color: var(--koopo-editor-accent); border-color: var(--bb-primary-button-background-regular, #ffba12); }
+.koopo-editor-close { flex: none; width: 44px; padding: 0; background: #fff; color: #312a25; border: 1px solid #e5e1dc; border-radius: 50%; font-size: 25px; }
+.koopo-editor-body { padding: 22px 28px; }
+.koopo-editor-dialog .koopo-editor-body { max-height: max(220px, calc(90dvh - 233px)); overflow: auto; overscroll-behavior: contain; }
+.koopo-editor-body section > p { color: #57534e; margin: 5px 0 15px; }
+.koopo-editor summary { display: flex; align-items: center; gap: 12px; cursor: pointer; list-style: none; color: var(--bb-body-text-color, #262626); font-weight: 650; }
+.koopo-editor summary::-webkit-details-marker { display: none; }
+.koopo-editor summary:hover { color: var(--koopo-editor-accent); }
+.koopo-platform { border-top: 1px solid var(--koopo-editor-line); }
+.koopo-platform > summary { min-height: 56px; }
+.koopo-platform > summary small { margin-left: auto; text-align: right; color: #50483d; font-size: 12px; }
+.koopo-platform[open] > summary { color: var(--koopo-editor-accent); }
+.koopo-platform-fields { padding: 0 0 14px 46px; }
+.koopo-editor .koopo-platform-icon { width: 36px; height: 36px; border-radius: 8px; object-fit: contain; flex: none; }
+.koopo-editor .koopo-platform-icon--other { display: inline-grid; place-items: center; background: #f3f0eb; color: #332d2d; font-size: 20px; }
+.koopo-editor label { display: block; margin: 0 0 12px; font-weight: 620; }
+.koopo-editor input:not([type=checkbox]):not([type=radio]), .koopo-editor select, .koopo-editor textarea {
+    display: block; width: 100%; min-height: 44px; padding: 9px 12px; margin: 5px 0 0;
+    box-sizing: border-box; color: var(--bb-body-text-color, #262626); background: #fff; border: 1px solid #d4d0ca; border-radius: 8px; font: inherit; font-weight: 400;
+}
+.koopo-editor .koopo-editor-check { display: flex; gap: 8px; align-items: baseline; font-weight: 500; }
+.koopo-editor .koopo-editor-check input { margin: 0; accent-color: var(--bb-primary-color, #222); }
+.koopo-editor .koopo-editor-advanced { margin: 12px 0 0; }
+.koopo-editor-advanced > summary { padding: 8px 0; font-size: 13px; color: #50483d; min-height: 34px; }
+.koopo-editor-advanced > summary::after { content: '+'; margin-left: auto; }
+.koopo-editor-advanced[open] > summary::after { content: '−'; }
+.koopo-editor-hint, .koopo-editor-upload span, [data-koopo-menu-link] span { color: #5b554d; font-size: 13px; font-weight: 400; }
+.koopo-editor-menu-modes { border: 0; padding: 0; margin: 0 0 10px; }
+.koopo-editor-menu-modes legend { font-weight: 650; margin-bottom: 7px; }
+.koopo-editor-upload { padding: 12px; border: 1px dashed #b9b1a5; border-radius: 10px; }
+.koopo-editor-message:not(:empty) { background: #fff4d8; padding: 10px 12px; border-radius: 8px; }
+.koopo-editor-error:not(:empty) { background: #ffede9; color: #8d201d; }
+.koopo-editor-footer { border-top: 1px solid var(--koopo-editor-line); }
+.koopo-editor-primary, .koopo-editor-secondary { padding: 8px 16px; border-radius: 9px; }
+.koopo-editor-primary, a.koopo-editor-launch {
+    color: var(--bb-body-text-color, #211a12);
+    background: var(--bb-primary-button-background-regular, #ffba12);
+    border: 1px solid var(--bb-primary-button-background-regular, #ffba12);
+}
+.koopo-editor-primary:hover, a.koopo-editor-launch:hover {
+    color: var(--bb-primary-button-text-hover, #000);
+    background: var(--bb-primary-button-background-hover, #fff);
+}
+.koopo-editor-launch-wrap { margin: 0 0 1rem; }
+a.koopo-editor-launch {
+    display: inline-flex;
+    min-height: 46px;
+    align-items: center;
+    padding: .65rem 1.05rem;
+    border-radius: 8px;
+    font-size: .81rem;
+    font-weight: 750;
+    line-height: 1.3;
+    letter-spacing: .055em;
+    text-decoration: none;
+    text-transform: uppercase;
+}
+a.koopo-editor-launch:focus-visible { outline: 2px solid var(--bb-primary-color, #222); outline-offset: 3px; }
+.koopo-editor-primary:disabled { opacity: .65; cursor: wait; }
+.koopo-editor-secondary { color: #383028; background: #fff; border: 1px solid #d4d0ca; }
+.koopo-editor :focus-visible { outline: 2px solid #795409; outline-offset: 2px; }
+@media (max-width: 520px) {
+    .koopo-editor-header, .koopo-editor-footer, .koopo-editor-body { padding: 16px; }
+    .koopo-editor-tabs { padding: 0 9px; }
+    .koopo-platform-fields { padding-left: 0; }
+}

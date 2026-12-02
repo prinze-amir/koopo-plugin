@@ -2,7 +2,7 @@
 defined( 'ABSPATH' ) || exit;
 
 final class Koopo_Login {
-    const VERSION = '1.0.4';
+    const VERSION = '1.0.5';
     const PAGE_OPTION = 'koopo_login_page_id';
     const GUEST_COOKIE = 'koopo_login_guest';
     private static $instance;
@@ -133,7 +133,10 @@ final class Koopo_Login {
     }
 
     public function handle_page() {
-        if ( ! self::page_url() || ! is_page( absint( get_option( self::PAGE_OPTION ) ) ) ) {
+        // The Ads page embeds this form and submits it to the configured login page.
+        $is_login_page = is_page( absint( get_option( self::PAGE_OPTION ) ) );
+        $is_ads_login_page = is_page( 'koopo-ads-login' );
+        if ( ! self::page_url() || ( ! $is_login_page && ! $is_ads_login_page ) ) {
             return;
         }
         if ( ! defined( 'DONOTCACHEPAGE' ) ) {
@@ -141,7 +144,7 @@ final class Koopo_Login {
         }
         nocache_headers();
         do_action( 'litespeed_control_set_nocache', 'Koopo authentication page' );
-        $posting = 'POST' === ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) && ! empty( $_POST['koopo_login_submit'] );
+        $posting = $is_login_page && 'POST' === ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) && ! empty( $_POST['koopo_login_submit'] );
         if ( ! $posting ) {
             $this->ensure_guest_cookie();
             return;

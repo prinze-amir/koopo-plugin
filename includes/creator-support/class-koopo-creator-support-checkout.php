@@ -103,6 +103,7 @@ class Koopo_Creator_Support_Checkout {
             return $this->error( 'Checkout is being prepared. Try again shortly.', 409 );
         }
         try {
+            if ( get_option( $key . '_abandoned' ) ) { return $this->error( 'This support checkout is closed.', 409 ); }
             $saved = get_option( $key );
             $order = ! empty( $saved['order_id'] ) ? wc_get_order( $saved['order_id'] ) : null;
             if ( ! $order ) {
@@ -159,6 +160,28 @@ class Koopo_Creator_Support_Checkout {
         } finally { delete_option( $lock ); }
     }
 
+    /** Resolve even a handoff whose order response never reached the app. */
+    public function cancel_request( WP_REST_Request $r ) {
+        $request_key = $r->get_param( 'request_key' );
+        if ( ! is_string( $request_key ) || ! preg_match( '/^[a-zA-Z0-9_-]{16,80}$/D', $request_key ) ) { return $this->error( 'Invalid checkout request.' ); }
+        $key = 'kcs_session_' . hash( 'sha256', get_current_user_id() . ':' . $request_key );
+        $lock = $key . '_lock';
+        if ( ! add_option( $lock, time(), '', false ) ) { return $this->error( 'Checkout is being prepared. Please retry shortly.', 409 ); }
+        try {
+            $saved = get_option( $key );
+            if ( empty( $saved['order_id'] ) ) {
+                // Prevent a delayed create request from activating this abandoned key.
+                add_option( $key . '_abandoned', true, '', false );
+                return array( 'order_id' => 0, 'paid' => false, 'status' => 'cancelled' );
+            }
+            $order_request = new WP_REST_Request( 'POST' );
+            $order_request->set_param( 'id', $saved['order_id'] );
+            $result = $this->cancel( $order_request );
+            if ( ! is_wp_error( $result ) ) { add_option( $key . '_abandoned', true, '', false ); }
+            return $result;
+        } finally { delete_option( $lock ); }
+    }
+
     private function owned( $id ) {
         $o = wc_get_order( absint( $id ) );
         return $o && $o->get_meta( '_koopo_support_session' ) && (int) $o->get_customer_id() === get_current_user_id() ? $o : null;
@@ -176,6 +199,9 @@ class Koopo_Creator_Support_Checkout {
         if ( ! $o ) { return $this->error( 'Support checkout not found.', 404 ); }
         if ( $o->is_paid() || $o->has_status( array( 'cancelled', 'refunded' ) ) ) { return $this->payload( $o ); }
         try {
+            if ( ! OrderMeta::get_payment_intent( $o ) ) {
+                return $this->error( 'Payment preparation is incomplete. Please retry the original checkout before changing it.', 409 );
+            }
             $pi = $this->client()->paymentIntents->retrieve( OrderMeta::get_payment_intent( $o ), array() );
             if ( ! $this->matches( $o, $pi ) ) { return $this->error( 'Payment does not match this support order.', 409 ); }
             if ( 'succeeded' === $pi->status ) { $this->reconcile( $o->get_id() ); return $this->payload( wc_get_order( $o->get_id() ) ); }
